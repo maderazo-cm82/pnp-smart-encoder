@@ -1690,6 +1690,11 @@ class Encoder:
         try:
             if "/viewTransaction" not in page.url:
                 page.goto(f"{BASE}/viewTransaction", wait_until="domcontentloaded")
+            if "/signin" in page.url or page.locator("input[type=password]:visible").count():
+                # Na-logout (hal. nag-login ang encoder sa sariling Chrome): mag-login ulit
+                self.log(rec, "Transaction", "na-logout; magla-login ulit")
+                self.login(page, rec)
+                page.goto(f"{BASE}/viewTransaction", wait_until="domcontentloaded")
             self.click_ok(page, timeout=1)
             txs = parse_transactions(page.inner_text("body"))
             tx = txs[0] if txs else None
@@ -1847,7 +1852,8 @@ def open_in_own_chrome(url: str) -> bool:
                     subprocess.Popen([str(exe), url])
                     return True
         if sys.platform == "darwin":
-            r = subprocess.run(["open", "-a", "Google Chrome", url], capture_output=True)
+            # -n + default profile: napupunta sa SARILING Chrome, hindi sa Chrome ng program
+            r = subprocess.run(["open", "-na", "Google Chrome", "--args", url], capture_output=True)
             if r.returncode == 0:
                 return True
     except Exception:
