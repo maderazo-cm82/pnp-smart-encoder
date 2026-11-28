@@ -1498,15 +1498,50 @@ class Encoder:
             '3. Payment (GCash / LandBank)<br>'
             'Pagkatapos ng lahat, pindutin ang <b>TAPOS NA</b> para maitala ang Reference # '
             'sa ERP at lumipat sa susunod na applicant.</div>'))
-        a = self.wait_for(page, lambda: False, f"manual{rec.row}", "Ikaw na: schedule → payment", html,
-                          [{"id": "done", "label": "TAPOS NA", "color": "#1a7f37"},
-                           {"id": "reject", "label": "HUWAG ITULOY", "color": "#C00000"},
-                           {"id": "stop", "label": "STOP lahat", "color": "#595959"}])
+        a = self.own_chrome_loop(page, rec, f"manual{rec.row}", "Ikaw na: schedule → payment", html,
+                                 [{"id": "done", "label": "TAPOS NA", "color": "#1a7f37"},
+                                  {"id": "reject", "label": "HUWAG ITULOY", "color": "#C00000"},
+                                  {"id": "stop", "label": "STOP lahat", "color": "#595959"}])
         if a == "stop":
             raise StopAll()
         if a == "reject":
             raise Rejected("Appointment")
         self.finish_from_transactions(page, rec)
+
+    CHROME_BUTTONS = [
+        {"id": "chrome", "label": "BUKSAN SA SARILING CHROME (LandBank)", "color": "#11998e"},
+        {"id": "cp_email", "label": "Kopyahin ang EMAIL", "color": "#2F5597"},
+        {"id": "cp_pass", "label": "Kopyahin ang PASSWORD", "color": "#2F5597"},
+    ]
+
+    def own_chrome_loop(self, page, rec: Record, key: str, title: str, html: str, buttons: list) -> str:
+        """Panel na may dagdag na button para sa LandBank: buksan ang pnpclearance sa sariling
+        Chrome at kopyahin ang email/password. Bumabalik lang kapag ibang button ang pinindot."""
+        hint = ('<div style="background:#E2EFDA;padding:8px;border-radius:6px;margin-top:6px;font-size:12px">'
+                '<b>LandBank?</b> Hinaharang ng LandBank ang browser ng program. Pindutin ang '
+                '<b>BUKSAN SA SARILING CHROME</b>, mag-login (gamitin ang mga button na Kopyahin), '
+                'tapos Transaction History → Pay → LandBank. Pagkabayad, bumalik dito at pindutin ang '
+                '<b>TAPOS NA</b>.</div>')
+        msg, n = "", 0
+        while True:
+            body = html + hint + (f'<div style="color:#1a7f37;font-weight:bold;margin-top:6px">{msg}</div>' if msg else "")
+            a = self.wait_for(page, lambda: False, f"{key}-{n}", title, body, self.CHROME_BUTTONS + buttons)
+            n += 1
+            if a == "chrome":
+                ok = open_in_own_chrome(SIGNIN_URL)
+                self.log(rec, "Sariling Chrome", "binuksan" if ok else "hindi mabuksan")
+                msg = ("Binuksan ang pnpclearance.ph sa sariling Chrome." if ok else
+                       "Hindi mabuksan ang Chrome. Buksan ito nang mano-mano: pnpclearance.ph/signin")
+                continue
+            if a in ("cp_email", "cp_pass"):
+                text = rec.get("Email") if a == "cp_email" else getattr(self.book, "password", "")
+                what = "EMAIL" if a == "cp_email" else "PASSWORD"
+                if text and copy_to_clipboard(text):
+                    msg = f"Nakopya ang {what}. I-paste (Ctrl+V) sa Chrome."
+                else:
+                    msg = f"Hindi makopya ang {what}."
+                continue
+            return a
 
     # ==================================================================
     # PAYMENT CHECKPOINT: bubuksan ang "Select Payment Method", tapos ang TAO ang pipili at magbabayad
@@ -1640,7 +1675,7 @@ class Encoder:
                 '• <b>SUBUKAN ULIT</b>: uulitin ng program ang hakbang na ito (hal. kapag mabagal lang ang site). '
                 'Tandaan: data galing ERP ulit ang ilalagay.<br>'
                 '• Kung mali ang data sa ERP: pindutin ang <b>SUSUNOD</b>, itama sa ERP, at i-Encode ulit.</div>')
-        a = self.wait_for(page, lambda: False, f"err{rec.row}", "May ERROR — hindi isinara", html,
+        a = self.own_chrome_loop(page, rec, f"err{rec.row}", "May ERROR — hindi isinara", html,
                           [{"id": "manual", "label": "TAPOS NA (mano-mano)", "color": "#1a7f37"},
                            {"id": "retry", "label": "SUBUKAN ULIT", "color": "#2F5597"},
                            {"id": "next", "label": "SUSUNOD NA APPLICANT", "color": "#7F6000"},
@@ -1792,6 +1827,49 @@ def half_window_args(side: str) -> list[str]:
 
 def _browser_channels():
     return ["chrome", None, "msedge"] if sys.platform == "darwin" else [None, "chrome", "msedge"]
+
+
+SIGNIN_URL = "https://pnpclearance.ph/signin"
+
+
+def open_in_own_chrome(url: str) -> bool:
+    """Binubuksan ang URL sa SARILING Google Chrome ng PC (hindi sa browser ng program).
+    Kailangan ito sa LandBank: hinaharang nila ang browser na kontrolado ng program."""
+    import subprocess, webbrowser
+    try:
+        if sys.platform.startswith("win"):
+            import os
+            for base in (os.environ.get("PROGRAMFILES", r"C:\Program Files"),
+                         os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
+                         os.environ.get("LOCALAPPDATA", "")):
+                exe = Path(base) / "Google" / "Chrome" / "Application" / "chrome.exe"
+                if base and exe.exists():
+                    subprocess.Popen([str(exe), url])
+                    return True
+        if sys.platform == "darwin":
+            r = subprocess.run(["open", "-a", "Google Chrome", url], capture_output=True)
+            if r.returncode == 0:
+                return True
+    except Exception:
+        pass
+    try:
+        return bool(webbrowser.open(url))
+    except Exception:
+        return False
+
+
+def copy_to_clipboard(text: str) -> bool:
+    import subprocess
+    try:
+        if sys.platform.startswith("win"):
+            subprocess.run(["clip"], input=text.encode("utf-16-le"), check=True)
+            return True
+        if sys.platform == "darwin":
+            subprocess.run(["pbcopy"], input=text.encode(), check=True)
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def launch_browser(pw):

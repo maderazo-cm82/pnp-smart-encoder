@@ -212,3 +212,13 @@ BAGO: MAS MABILIS NA LOGIN + PAUSE SA SCHEDULE
    - Para bumalik sa dati:  "side_by_side": false
      Para huwag buksan ang ERP window (sariling Chrome ang gamit):
        "open_erp_window": false
+
+6) LANDBANK — "BUKSAN SA SARILING CHROME"
+   Hinaharang ng LandBank ang browser ng program ("Access denied / Error 15").
+   Gumagana ito sa SARILING Google Chrome. Sa panel (pause at error) may:
+   - BUKSAN SA SARILING CHROME (LandBank): bubuksan ang pnpclearance.ph/signin
+     sa normal na Chrome ng PC.
+   - Kopyahin ang EMAIL / Kopyahin ang PASSWORD: i-paste (Ctrl+V) sa Chrome.
+   Sa Chrome: mag-login → Transaction History → Pay → LandBank → QR.
+   Pagkabayad, bumalik sa panel ng program at pindutin ang TAPOS NA.
+   Sa GCash, puwede pa rin sa browser ng program.

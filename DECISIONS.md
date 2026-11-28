@@ -21,7 +21,7 @@
 - Lihim ang runner token at ang password: hindi kailanman ilalagay sa repo o sa group chat.
 
 ## 3. Mga kilalang problema
-- **LandBank (lbp-eservices.com)**: hinaharang ang browser ng program ("Error 15", security service). Hindi ito lulusutan. Sa LandBank, sa **sariling Chrome** magbayad (mag-login sa pnpclearance → Transaction History → Pay). Gumagana ang GCash sa browser ng program.
+- **LandBank (lbp-eservices.com)**: hinaharang ang browser ng program ("Error 15", security service). Hindi ito lulusutan. **Nakumpirma (2026-11-28): gumagana sa sariling Chrome.** May button na sa panel: "BUKSAN SA SARILING CHROME (LandBank)" + Kopyahin ang EMAIL/PASSWORD. Gumagana ang GCash sa browser ng program.
 - **AI Studio GitHub sync**: minsan "in sync" ang sabi pero walang na-push. I-check ang GitHub.
 - Babala lang ang `SESSION_SECRET is not set` sa logs ng ERP. Mas secure kung lalagyan ito sa hPanel.
 
@@ -29,6 +29,8 @@
 - Ayos sa collation error sa result update (commit 242df00).
 - Qualifier dropdown ("JR." → "JR"), inalis ang Birth Cert Reg #, at checkbox na "Itago ang mga naka-default" (commit 7e250ee).
 - Pula/berde na outline ng field, FTJ checkbox na pumipili ng FTJ/Regular, at inalis ang 2 text (commit 01ab664, na-review ni Claude 2026-11-28).
+
+- **Bilis at layout (2026-11-28):** `pace_ms` 300 (mas mabagal, mas maingat na galaw); ERP sa kaliwa at automation sa kanan ng screen (`side_by_side`, `open_erp_window`).
 
 ## 5. HINIHINTAY
 - [ ] I-check kung live na: Encode Runs Now, Mobile No Leading Zero.
