@@ -53,6 +53,10 @@
   - Fee: Multi-purpose (LOCAL) ₱130 + convenience fee ₱30. Minsan may "Handog ng Pangulo" rate na may 5 PM na cutoff ng bayad.
   - Ang Data Privacy na "I AGREE" ay **encoder ang pipindot**, hindi ang program.
 - **Cloud environment "ERP automation":** idinagdag sa allowed hosts ang `clearance.nbi.gov.ph`, `alpha-ws.nbi-clearance.io`, `www.google.com`, `www.gstatic.com`, `cdnjs.cloudflare.com`.
+- **Unang subok ng registration (2026-11-28, iMac ni Christian, gamit ang sariling detalye):** napunan ang form at tinanggap ng site ang mobile at email (berdeng check), pero **hindi makapasa sa reCAPTCHA sa browser ng program**. **Walang na-submit.** Babala rin ng site: "exceeding reCAPTCHA Enterprise free quota".
+  - Susubukan ulit mamaya o bukas: **mag-register sa sariling Chrome** → OTP → activation → saka subukang mag-Sign In sa window ng program para pag-aralan ang profile, appointment at payment.
+  - Kapag ganito rin palagi: ang **encoder ang gagawa ng registration sa sariling Chrome** (gaya ng LandBank), at ang program ay para sa mga page pagkatapos ng login.
+  - Mga tool sa iMac (`~/Documents/playwright-test/`): `nbi-open.js` (nagbubukas ng Chrome na may hiwalay na profile), `nbi-look.js` (screenshot at listahan ng field; hindi nagki-click), `nbi-click.js` (pumipindot ng button ayon sa text).
 - Susunod: gumawa ng isang **totoong account kasama ang encoder** (sariling number ng customer o staff) para makita ang branch list, calendar, Type of ID at Reference #. Hihinto bago magbayad. Pagkatapos: idagdag sa ERP ang mga bagong tanong para sa NBI.
 
 ## 6. MGA IDEYA (hindi pa sinisimulan)

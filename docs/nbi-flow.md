@@ -14,8 +14,12 @@
 
 ![Unang page](img/nbi-01-home.png)
 
-## Page 1: Unang page (`/`) [NAKITA]
-- Pagbukas, may modal na **DATA PRIVACY CONTENT** (English/Tagalog) at button na **I AGREE**. Kailangang pindutin ito bago magamit ang page. **Encoder ang pipindot** (pagsang-ayon ito ng customer).
+## Page 1: Unang page (`/`) [NAKITA, subok sa iMac 2026-11-28]
+- Pagbukas, **tatlong modal na sunod-sunod** bago magamit ang form:
+  1. **DATA PRIVACY CONTENT** (English/Tagalog) → button na **I AGREE**
+  2. **ADVISORY** (kailangan ng 2 valid government ID; hindi tinatanggap ang Company ID at Barangay Clearance; Barangay Certificate para sa FTJ) → **CLOSE**
+  3. **NBI Clearance Delivery now available!** (promo) → **CLOSE**
+  - Ang tunay na text ng button ay "Close"; naka-uppercase lang sa CSS. Gumamit ng case-insensitive na paghahanap.
 - Sa itaas, **Sign In**: `input[name=email]`, `input[name=password]`, button na **SIGN IN**, at link na "Forgot Password?".
 - Sa kanan, ang **REGISTER AS NEW ACCOUNT** (nasa page 2).
 - May link din sa **First Time Jobseekers** (RA 11261) at **NBI Clearance Online Verification**.
@@ -32,15 +36,23 @@ Dalawang opsyonal na button sa itaas: **REGISTER USING GOVERNMENT ID** at **REGI
 | Birth Date (Month) | `select[name=birth_date_month]` | select | value `01`–`12` (text January…December) |
 | Birth Date (Day) | `select[name=birth_date_day]` | select | value `01`–`31` (text 1–31) |
 | First Name | `input[name=first_name]` | text | placeholder "Ex. DAVID JR, JOHN III": **ang qualifier (JR, III) ay kasama sa First Name** |
-| Middle Name | `input[name=middle_name]` | text | |
+| Middle Name | `input[name=middle_name]` | text | **hindi required** |
 | Last Name | `input[name=last_name]` | text | placeholder "Surname" |
 | Mobile Number | `input[name=mobile]` | text | format `09XXXXXXXXX` (11 digits, may 0 sa unahan) |
 | Email | `input[name=email]` (2nd sa page) | email | "Email address should be ACTIVE". **Ingat: may isa pang `name=email` sa Sign In; gamitin ang nasa register form.** |
 | Password | `#password` | password | |
 | Confirm Password | `#password_confirmation` | password | |
-| Terms of Service | `input[name=terms_of_service]` | checkbox | may link na TERMS OF SERVICES |
-| reCAPTCHA | `#g-recaptcha-response` | captcha | **encoder** |
+| Terms of Service | `input[name=terms_of_service]` | checkbox | pag-check, lalabas ang **Terms modal na may AGREE / DECLINE**; kailangang pindutin ang AGREE |
+| reCAPTCHA | checkbox na "I'm not a robot" (iframe) | captcha | **encoder**. Tingnan ang babala sa ibaba. |
 | | button **SIGN UP** / **CANCEL** | | |
+
+- **Berdeng check** sa Mobile at Email: tinitingnan agad ng site (`/register/validate-mobile`, `/register/validate-email`) kung wala pang account na gumagamit nito.
+- Minsan "Apelyido" ang label ng Last Name (may Tagalog na bersyon ang page); pareho ang `name=last_name`.
+
+### ⚠ reCAPTCHA sa browser ng program [NAKITA 2026-11-28]
+- Sa Chrome na binuksan ng Playwright (kontrolado ng program), **hindi makapasa ang tao sa reCAPTCHA**. Ganito rin ang nangyari sa LandBank. Hindi ito lulusutan.
+- May nakasulat din sa CAPTCHA: *"This site is exceeding reCAPTCHA Enterprise free quota"*. Problema ito ng NBI site, at maaaring ito rin ang sanhi.
+- **Susunod na subok:** mag-register sa **sariling Chrome** ng encoder. Kapag pumasa roon, ang registration (hanggang SIGN UP, OTP at activation) ay gagawin sa sariling Chrome. Ang program ay para sa mga page pagkatapos mag-login, kung walang CAPTCHA sa sign-in.
 
 ### Daloy pagkatapos ng SIGN UP [CODE]
 1. `POST /register/validate` (kasama ang captcha). Kapag may mali, lalabas ang error at magre-reset ang captcha.
