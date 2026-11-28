@@ -42,7 +42,8 @@
 - OTP sa cellphone: checkpoint; ang encoder ang maglalagay ng OTP mula sa customer (sariling number ng customer).
 - Bayad sa GCash: encoder ang bahala, gaya sa PNP.
 - Plano: pag-aralan ang site → itugma ang mga field sa ERP → ERP: transaction na NBI / NPC+NBI → Smart encoder: bahagi para sa NBI → subok.
-- Hinihintay: mga screenshot; NBI branch para sa Cabuyao at San Pablo; isang Encode ba para sa NPC + NBI.
+- **NBI branch:** San Pablo POS → NBI San Pablo (default). Cabuyao POS → dropdown sa ERP: Sta. Rosa District Office, Calamba (Llanas), V-Mall Sta. Rosa, o "Iba pa (wala sa 3)" → encoder ang pipili sa site.
+- Hinihintay: mga screenshot; default ba sa Cabuyao; isang Encode ba para sa NPC + NBI.
 
 ## 6. MGA IDEYA (hindi pa sinisimulan)
 - **QR sa San Pablo**: rekomendado ang "i-paste ang screenshot ng QR sa ERP". Mga tanong pa: laging San Pablo ba o depende sa branch ng customer? Lahat ba ng naka-login o encoder/cashier lang? Kailangan ba ng button na "BAYAD NA"?
