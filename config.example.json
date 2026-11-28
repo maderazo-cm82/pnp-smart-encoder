@@ -1,0 +1,18 @@
+{
+  "source": "erp",
+  "erp_url": "https://erp.primadz.com",
+  "runner_token": "ILAGAY-DITO-ANG-PNP_RUNNER_TOKEN-NG-ERP",
+  "pnp_password": "ILAGAY-DITO-ANG-FIXED-PASSWORD",
+  "branch": "",
+  "encoder_name": "",
+  "include_errors": false,
+  "watch_seconds": 3,
+  "auto_confirm": true,
+  "runner_id": "",
+  "payment_checkpoint": true,
+  "profile_checkpoint": true,
+  "erp_username": "",
+  "slow_mo": 0,
+  "schedule_checkpoint": true,
+  "keep_open_on_error": true
+}

@@ -1,0 +1,23 @@
+# Mga lihim at setting ng bawat PC — HUWAG i-commit
+config.json
+*.token
+.env
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Mga log at screenshot (may personal data ng applicant)
+logs/
+*.log
+error_row*.png
+screenshots/
+
+# Mga build na zip
+*.zip
+dist/
+
+# OS
+.DS_Store
+Thumbs.db

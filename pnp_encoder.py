@@ -1,0 +1,1944 @@
+"""
+PNP Clearance Smart Encoder (pnpclearance.ph)
+=============================================
+Binabasa ang PNP_Clearance_Encoding_Template.xlsx at pinupunan ang:
+  1) Registration  2) Login  3) Profile  4) Appointment
+Ang duty encoder ang nag-a-approve sa bawat hindi-na-mababawing hakbang
+(pinipindot niya mismo ang button ng site). Ang pagbabayad ay gagawin ng tao.
+
+Takbo:  py pnp_encoder.py            (pipili ng Excel file)
+        py pnp_encoder.py file.xlsx
+"""
+from __future__ import annotations
+
+import csv
+import re
+import sys
+import time
+import traceback
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+BASE = "https://pnpclearance.ph"
+PH_TZ = timezone(timedelta(hours=8))
+
+# ---- Defaults kapag blangko (desisyon ng operations) ----
+DEFAULTS = {
+    "Height (cm)": "169",
+    "Weight (kg)": "60",
+    "Complexion": "Fair",
+    "Educational Attainment": "Senior High School Graduate",
+    "Occupation": "Others",
+    "Religion": "Roman Catholic",
+    "Blood Type": "Unknown",
+}
+
+# Mga Status na itutuloy ng app (resume)
+RESUMABLE = ["Pending", "Ready", "Account Created", "Profile Saved"]
+STEP_ORDER = ["Pending", "Account Created", "Profile Saved", "Appointment Saved"]
+
+POLICE_STATIONS = {
+    "cabuyao ps, laguna ppo": "043404000",
+    "san pablo city ps, laguna ppo": "043424000",
+}
+
+SLOT_START = {"AM": (8, 0), "PM": (13, 0)}
+SLOW_MO = 0  # ms sa pagitan ng bawat galaw ng browser (config: "slow_mo")
+
+SLOT_LABEL = {"AM": "8:00 AM to 12:00 PM", "PM": "1:00 PM to 5:00 PM"}
+
+
+class StopAll(Exception):
+    """Pinindot ng encoder ang STOP o isinara ang browser."""
+
+
+class Rejected(Exception):
+    """Ni-reject ng encoder ang record sa isang approval."""
+
+
+# ======================================================================
+# Helpers (walang browser) — sinusubok sa tests
+# ======================================================================
+def norm(s) -> str:
+    return re.sub(r"\s+", " ", str(s or "")).strip().lower()
+
+
+def cell_str(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    return str(v).strip()
+
+
+def to_date(v) -> date | None:
+    """Tumatanggap ng YYYY-MM-DD (pangunahin), MM/DD/YYYY, at mga katulad (may o walang leading zero)."""
+    if v is None or v == "":
+        return None
+    if isinstance(v, datetime):
+        return v.date()
+    if isinstance(v, date):
+        return v
+    s = str(v).strip()[:10] if re.match(r"^\d{4}-\d{1,2}-\d{1,2}T", str(v).strip()) else str(v).strip()
+    m = re.fullmatch(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})", s)
+    if m:
+        y, mo, d = map(int, m.groups())
+    else:
+        m = re.fullmatch(r"(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})", s)
+        if not m:
+            return None
+        mo, d, y = map(int, m.groups())
+    try:
+        return date(y, mo, d)
+    except ValueError:
+        return None
+
+
+QUALIFIERS = ["JR", "JR II", "SR", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "JR VII"]
+_QUAL_ALIAS = {"JUNIOR": "JR", "SENIOR": "SR", "2ND": "II", "3RD": "III", "4TH": "IV"}
+
+
+def norm_qualifier(raw: str) -> str:
+    """"Jr." / "jr" / "Junior" -> "JR" (ang tinatanggap ng pnpclearance.ph). Hindi kilala -> ""."""
+    q = re.sub(r"\s+", " ", (raw or "").upper().replace(".", "")).strip()
+    q = _QUAL_ALIAS.get(q, q)
+    return q if q in QUALIFIERS else ""
+
+
+@dataclass
+class Record:
+    row: int
+    data: dict
+    problems: list = field(default_factory=list)
+
+    def get(self, key: str) -> str:
+        v = cell_str(self.data.get(key))
+        if not v and key in DEFAULTS:
+            return DEFAULTS[key]
+        return v
+
+    @property
+    def birthdate(self) -> date | None:
+        return to_date(self.data.get("Birth Date"))
+
+    @property
+    def status(self) -> str:
+        return cell_str(self.data.get("Status")) or "Pending"
+
+    @property
+    def is_pwd(self) -> bool:
+        return bool(self.get("PWD ID Number"))
+
+    @property
+    def is_ftjs(self) -> bool:
+        return self.get("First Time Job Seeker").upper() == "YES"
+
+    def used_defaults(self) -> list[str]:
+        return [k for k in DEFAULTS if not cell_str(self.data.get(k))]
+
+
+PW_RULES = [
+    (lambda p: 12 <= len(p) <= 50, "12-50 characters"),
+    (lambda p: re.search(r"[A-Z]", p), "may uppercase"),
+    (lambda p: re.search(r"[a-z]", p), "may lowercase"),
+    (lambda p: re.search(r"\d", p), "may number"),
+    (lambda p: re.search(r"[^A-Za-z0-9]", p), "may special character"),
+]
+
+REQUIRED = ["Email", "Password", "Given Name", "Surname", "Sex", "Civil Status",
+            "Birth Date", "Nationality", "Birth Place", "House No/Building/Street",
+            "Province", "City/Municipality", "Barangay", "Mobile Number",
+            "Blood Type", "Religion", "Purpose", "Police Station"]
+
+
+def validate(rec: Record, today: date | None = None) -> list[str]:
+    today = today or datetime.now(PH_TZ).date()
+    p = []
+    for k in REQUIRED:
+        if k == "Birth Date":
+            continue
+        if not rec.get(k):
+            p.append(f"Walang laman: {k}")
+    bd = rec.birthdate
+    if not bd:
+        p.append("Mali o walang Birth Date")
+    elif bd > today:
+        p.append("Birth Date ay lampas ngayong araw")
+    email = rec.get("Email")
+    if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        p.append("Mali ang format ng Email")
+    pw = rec.get("Password")
+    if pw:
+        for ok, msg in PW_RULES:
+            if not ok(pw):
+                p.append(f"Password: {msg}")
+    mob = rec.get("Mobile Number")
+    if mob and not re.fullmatch(r"0?9\d{9}", re.sub(r"\D", "", mob)):
+        p.append("Mobile Number: dapat 09XXXXXXXXX o 9XXXXXXXXX")
+    if rec.is_pwd and not rec.get("PWD Category"):
+        p.append("May PWD ID Number pero walang PWD Category")
+    if rec.is_pwd and len(rec.get("PWD ID Number")) > 15:
+        p.append("PWD ID Number: max 15 characters")
+    ps = norm(rec.get("Police Station"))
+    if ps and ps not in POLICE_STATIONS:
+        p.append("Police Station: Cabuyao PS o San Pablo City PS lang")
+    if norm(rec.get("Birth Place")) == "other country" and not rec.get("Birth Place (Other Country)"):
+        p.append("OTHER COUNTRY ang Birth Place pero walang nakasulat na bansa")
+    for k in ("Height (cm)", "Weight (kg)"):
+        try:
+            float(rec.get(k))
+        except ValueError:
+            p.append(f"{k}: numero lang")
+    return p
+
+
+def pick_slot(events: list[dict], now: datetime) -> dict | None:
+    """events: [{date:'YYYY-MM-DD', title:'AM'|'PM', slots:int, available:bool, idx:int}]
+    Patakaran: unang available (asul) na slot simula NGAYONG ARAW, AM bago PM,
+    at nilalaktawan ang slot na lumipas na ang oras ng simula."""
+    today = now.date()
+    cands = []
+    for e in events:
+        try:
+            d = datetime.strptime(e["date"], "%Y-%m-%d").date()
+        except (KeyError, ValueError):
+            continue
+        t = (e.get("title") or "").strip().upper()
+        if t not in SLOT_START or not e.get("available") or e.get("slots", 0) <= 0:
+            continue
+        if d < today:
+            continue
+        if d == today:
+            h, m = SLOT_START[t]
+            if (now.hour, now.minute) >= (h, m):
+                continue
+        cands.append((d, 0 if t == "AM" else 1, e))
+    if not cands:
+        return None
+    cands.sort(key=lambda x: (x[0], x[1]))
+    return cands[0][2]
+
+
+TX_LABELS = ["Reference #", "Payment Channel", "Amount To Pay", "Appointment Date",
+             "Police Station", "Station Address", "Application", "Click Here", "Change Police Station",
+             "Print Transaction", "For More Payment", "Transaction #"]
+
+
+def parse_transactions(text: str) -> list[dict]:
+    """Hinahati ang text ng Transaction History sa bawat 'Transaction #N'."""
+    stop = "|".join(re.escape(l) for l in TX_LABELS)
+    out = []
+    parts = re.split(r"Transaction\s*#\s*\d+", text)
+    for part in parts[1:]:
+        def grab(label):
+            m = re.search(re.escape(label) + r"\s*:?\s*(.*?)\s*(?=(?:" + stop + r")|$)", part, re.S)
+            return re.sub(r"\s+", " ", m.group(1)).strip(" :") if m else ""
+        m = re.search(r"\b(PENDING|PAID|CANCELLED|CANCELED|EXPIRED|COMPLETED)\b", part)
+        out.append({
+            "status": m.group(1) if m else "",
+            "reference": grab("Reference #"),
+            "channel": grab("Payment Channel"),
+            "amount": grab("Amount To Pay").replace("₱", "").strip(),
+            "appointment": grab("Appointment Date"),
+            "station": grab("Police Station"),
+        })
+    return [t for t in out if t["reference"]]
+
+
+# ======================================================================
+# Excel
+# ======================================================================
+class Workbook:
+    def __init__(self, path: Path):
+        from openpyxl import load_workbook
+        self.path = path
+        self.wb = load_workbook(path)
+        self.ws = self.wb["Encode"]
+        self.cols = {}
+        for c in self.ws[1]:
+            if c.value:
+                self.cols[str(c.value).strip()] = c.column
+
+    def records(self) -> list[Record]:
+        recs = []
+        for r in range(3, self.ws.max_row + 1):
+            data = {h: self.ws.cell(row=r, column=c).value for h, c in self.cols.items()}
+            if not cell_str(data.get("Email")):
+                continue
+            recs.append(Record(r, data))
+        return recs
+
+    def write(self, rec: Record, **values):
+        for k, v in values.items():
+            if k in self.cols:
+                self.ws.cell(row=rec.row, column=self.cols[k], value=v)
+                rec.data[k] = v
+        self.save()
+
+    def save(self):
+        while True:
+            try:
+                self.wb.save(self.path)
+                return
+            except PermissionError:
+                ask_retry(f"Hindi ma-save ang {self.path.name}. Isara muna ito sa Excel, tapos pindutin ang OK.")
+
+
+# ======================================================================
+# ERP (erp.primadz.com) bilang pinagkukunan ng data
+# ======================================================================
+STAGE_TO_STATUS = {"PENDING": "Pending", "ACCOUNT_CREATED": "Account Created",
+                   "PROFILE_SAVED": "Profile Saved", "APPOINTMENT_SAVED": "Appointment Saved",
+                   "ERROR": "Error", "SKIPPED": "Skipped"}
+STATUS_TO_STAGE = {v: k for k, v in STAGE_TO_STATUS.items()}
+STATUS_TO_STAGE["Ready"] = "PENDING"
+
+
+def _ssl_context():
+    """Gamitin ang trust store ng OS (macOS Keychain / Windows) kung puwede,
+    dahil kaya nitong kumpletuhin ang certificate chain. Fallback: certifi."""
+    import ssl
+    try:
+        import truststore
+        return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    except Exception:
+        pass
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+def http_json(method: str, url: str, token: str, body: dict | None = None) -> dict:
+    import json
+    import urllib.request
+    import urllib.error
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method, headers={
+        "X-PNP-Runner-Token": token, "Content-Type": "application/json", "Accept": "application/json",
+        "User-Agent": "PNP-Auto-Encoder/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=30, context=_ssl_context()) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read().decode("utf-8")).get("error")
+        except Exception:
+            msg = ""
+        raise RuntimeError(f"ERP {e.code}: {msg or e.reason}") from None
+
+
+def profile_to_row(item: dict, password: str) -> dict:
+    p = item.get("pnpProfile") or {}
+    r = item.get("pnpResult") or {}
+    g = lambda k: p.get(k) or ""
+    return {
+        "Status": STAGE_TO_STATUS.get(r.get("stage") or "PENDING", "Pending"),
+        "Email": item.get("customerEmail") or "",
+        "Password": password,
+        "Given Name": g("firstName"), "Middle Name": g("middleName"), "Surname": g("lastName"),
+        "Qualifier": norm_qualifier(g("qualifier")), "Sex": g("sex"), "Civil Status": g("civilStatus"),
+        "Birth Date": g("birthDate"), "Birth Cert Reg #": g("birthCertNo"),
+        "PWD ID Number": g("pwdIdNumber"), "PWD Category": g("pwdCategory"),
+        "First Time Job Seeker": "YES" if p.get("firstTimeJobSeeker") else "NO",
+        "Nationality": g("nationality"), "Birth Place": g("birthPlace"),
+        "Birth Place (Other Country)": g("birthPlaceOtherCountry"),
+        "House No/Building/Street": g("houseNo"), "Province": g("province"),
+        "City/Municipality": g("city"), "Barangay": g("barangay"),
+        "Mobile Number": g("mobileNumber"), "Telephone": g("telephone"),
+        "Height (cm)": g("heightCm"), "Weight (kg)": g("weightKg"), "Complexion": g("complexion"),
+        "Identifying Marks": g("identifyingMarks"), "Blood Type": g("bloodType"),
+        "Religion": g("religion"), "Educational Attainment": g("educationalAttainment"),
+        "Occupation": g("occupation"),
+        "Father's Given Name": g("fatherGivenName"), "Father's Middle Name": g("fatherMiddleName"),
+        "Father's Surname": g("fatherSurname"),
+        "Mother's Given Name": g("motherGivenName"), "Mother's Middle Name": g("motherMiddleName"),
+        "Mother's Surname": g("motherSurname"),
+        "Spouse Given Name": g("spouseGivenName"), "Spouse Middle Name": g("spouseMiddleName"),
+        "Spouse Surname": g("spouseSurname"),
+        "Purpose": g("purpose"), "Police Station": g("policeStation"),
+        "Reference #": r.get("referenceNumber") or "", "Appointment Date": r.get("appointment") or "",
+        "Remarks / Error": r.get("remarks") or "",
+        "_erp_id": item.get("id"),
+    }
+
+
+class ErpStore:
+    """Parehong interface ng Workbook (records/write) pero sa ERP API."""
+
+    def __init__(self, base_url: str, token: str, password: str, branch: str = "", include_errors=False,
+                 runner_id: str = ""):
+        import socket
+        import uuid
+        self.base = base_url.rstrip("/")
+        self.token = token
+        self.password = password
+        self.branch = branch
+        self.include_errors = include_errors
+        self.path = Path.cwd() / "erp"
+        self.runner_id = (runner_id or f"{socket.gethostname()}-{uuid.uuid4().hex[:6]}")[:80]
+        self.claim_supported: bool | None = None
+        self._row = 0
+
+    def records(self) -> list[Record]:
+        """Claim mode (maraming PC): isang applicant lang ang kinukuha at naka-lock sa PC na ito.
+        Kung luma pa ang ERP (walang /claim), babalik sa queue mode."""
+        if self.claim_supported is not False:
+            try:
+                data = http_json("POST", f"{self.base}/api/pnp-runner/claim", self.token, {
+                    "runnerId": self.runner_id, "erpUser": self.erp_user, "branch": self.branch, "days": 14,
+                    "includeErrors": bool(self.include_errors)})
+                self.claim_supported = True
+                item = data.get("item")
+                if not item:
+                    return []
+                self._row += 1
+                return [Record(self._row, profile_to_row(item, self.password))]
+            except RuntimeError as e:
+                if "ERP 404" in str(e) and self.claim_supported is None:
+                    self.claim_supported = False
+                    print("[!] Walang claim/lock ang ERP (luma pa). Gamitin lang sa ISANG PC kada branch.")
+                else:
+                    raise
+        return self.queue_records()
+
+    erp_user = ""
+
+    def heartbeat(self, encoder: str = "", busy: bool = False):
+        """Ipinapaalam sa ERP na online ang PC na ito (para mapili sa POS)."""
+        if getattr(self, "_hb_off", False):
+            return
+        try:
+            http_json("POST", f"{self.base}/api/pnp-runner/heartbeat", self.token, {
+                "runnerId": self.runner_id, "branch": self.branch, "encoder": encoder,
+                "erpUser": self.erp_user, "busy": busy, "version": "2026.11.27b"})
+        except RuntimeError as e:
+            if "ERP 404" in str(e):
+                self._hb_off = True  # luma pa ang ERP
+        except Exception:
+            pass
+
+    def release(self, rec: Record):
+        if not self.claim_supported or not rec.data.get("_erp_id"):
+            return
+        try:
+            http_json("POST", f"{self.base}/api/pnp-runner/release", self.token,
+                      {"id": rec.data.get("_erp_id"), "runnerId": self.runner_id})
+        except Exception as e:
+            print(f"[!] Hindi ma-release ang lock: {e}")
+
+    def queue_records(self) -> list[Record]:
+        q = f"{self.base}/api/pnp-runner/queue?days=14"
+        if self.branch:
+            q += f"&branch={self.branch}"
+        if self.include_errors:
+            q += "&includeErrors=1"
+        data = http_json("GET", q, self.token)
+        return [Record(i + 1, profile_to_row(it, self.password)) for i, it in enumerate(data.get("items", []))]
+
+    def write(self, rec: Record, **values):
+        rec.data.update(values)
+        d = rec.data
+        body = {
+            "id": d.get("_erp_id"),
+            "runnerId": self.runner_id,
+            "stage": STATUS_TO_STAGE.get(cell_str(d.get("Status")) or "Pending", "PENDING"),
+            "referenceNumber": cell_str(d.get("Reference #")),
+            "appointment": cell_str(d.get("Appointment Date")),
+            "amountToPay": cell_str(d.get("Amount To Pay")),
+            "paymentStatus": cell_str(d.get("Payment Status")),
+            "encoder": cell_str(d.get("Encoder")),
+            "remarks": cell_str(d.get("Remarks / Error")),
+        }
+        for attempt in range(5):
+            try:
+                http_json("POST", f"{self.base}/api/pnp-runner/result", self.token, body)
+                return
+            except Exception as e:
+                if "ERP 404" in str(e):
+                    print(f"[!] Wala na sa ERP ang record ni {d.get('Email')} (na-delete?). Nilaktawan ang update.")
+                    return
+                if "ERP 409" in str(e):
+                    print(f"[!] Hawak na ng ibang PC ang record ni {d.get('Email')}: {e}")
+                    return
+                if attempt == 4:
+                    print(f"[!] Hindi ma-update ang ERP para sa {d.get('Email')}: {e}")
+                    return
+                time.sleep(3)
+
+
+def load_config(folder: Path) -> dict:
+    import json
+    f = folder / "config.json"
+    if not f.exists():
+        return {}
+    try:
+        return json.loads(f.read_text(encoding="utf-8"))
+    except Exception as e:
+        print(f"[!] Mali ang config.json: {e}")
+        return {}
+
+
+# ======================================================================
+# UI (tkinter) para sa pagpili ng file at pangalan ng encoder
+# ======================================================================
+_ROOT = None
+
+
+USE_TK = True
+
+
+def _tk():
+    """Iisang Tk root lang (mahalaga sa macOS)."""
+    global _ROOT
+    if not USE_TK:
+        raise RuntimeError("tk disabled")
+    if _ROOT is None:
+        import tkinter as tk
+        _ROOT = tk.Tk()
+        _ROOT.withdraw()
+        try:
+            _ROOT.attributes("-topmost", True)
+        except Exception:
+            pass
+    _ROOT.update()
+    return _ROOT
+
+
+def ask_retry(msg: str):
+    try:
+        from tkinter import messagebox
+        messagebox.showwarning("PNP Encoder", msg, parent=_tk())
+    except Exception:
+        input(msg + " [Enter]")
+
+
+def choose_file() -> Path | None:
+    try:
+        from tkinter import filedialog
+        p = filedialog.askopenfilename(parent=_tk(), title="Piliin ang Encoding Template",
+                                       filetypes=[("Excel", "*.xlsx")])
+        return Path(p) if p else None
+    except Exception:
+        p = input("Path ng Excel file: ").strip().strip('"')
+        return Path(p) if p else None
+
+
+def ask_name() -> str:
+    try:
+        from tkinter import simpledialog
+        n = simpledialog.askstring("PNP Encoder", "Pangalan ng Duty Encoder:", parent=_tk())
+        return (n or "").strip()
+    except Exception:
+        return input("Pangalan ng Duty Encoder: ").strip()
+
+
+# ======================================================================
+# Browser helpers
+# ======================================================================
+PANEL_JS = r"""
+(args) => {
+  let p = document.getElementById('pnp-enc-panel');
+  if (p && p.dataset.key === args.key) return true;
+  if (p) p.remove();
+  p = document.createElement('div');
+  p.id = 'pnp-enc-panel'; p.dataset.key = args.key;
+  p.style.cssText = 'position:fixed;top:12px;right:12px;width:380px;max-height:92vh;overflow:auto;'
+    + 'z-index:2147483647;background:#fff;border:3px solid #1F3864;border-radius:10px;'
+    + 'box-shadow:0 6px 24px rgba(0,0,0,.35);font:14px Arial,sans-serif;color:#111;';
+  const head = document.createElement('div');
+  head.style.cssText = 'background:#1F3864;color:#fff;padding:10px 12px;font-weight:bold;font-size:15px;cursor:move';
+  head.textContent = args.title;
+  const body = document.createElement('div');
+  body.style.cssText = 'padding:10px 12px;line-height:1.45';
+  body.innerHTML = args.html;
+  const btns = document.createElement('div');
+  btns.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 12px';
+  for (const b of args.buttons) {
+    const el = document.createElement('button');
+    el.textContent = b.label;
+    el.style.cssText = 'flex:1;padding:9px 8px;border:0;border-radius:6px;color:#fff;font-weight:bold;cursor:pointer;background:' + b.color;
+    el.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); window.__pnpAction = b.id; el.textContent = '...'; };
+    btns.appendChild(el);
+  }
+  const min = document.createElement('button');
+  min.textContent = '–'; min.title = 'Itago/ipakita';
+  min.style.cssText = 'float:right;background:transparent;color:#fff;border:0;font-size:18px;cursor:pointer;margin-top:-3px';
+  min.onclick = (ev) => { ev.stopPropagation(); body.style.display = body.style.display === 'none' ? '' : 'none'; };
+  head.appendChild(min);
+  p.append(head, body, btns);
+  document.documentElement.appendChild(p);
+  return true;
+}
+"""
+
+SELECT_BY_TEXT_JS = r"""
+([sel, text]) => {
+  const n = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const el = document.querySelector(sel);
+  if (!el) return {ok:false, reason:'walang field ' + sel};
+  const opts = [...el.options];
+  let o = opts.find(o => n(o.text) === n(text)) || opts.find(o => n(o.value) === n(text));
+  if (!o) return {ok:false, reason:'walang option na "' + text + '"', count: opts.length};
+  el.value = o.value;
+  if (window.jQuery) { jQuery(el).val(o.value).trigger('change'); }
+  else { el.dispatchEvent(new Event('change', {bubbles:true})); }
+  return {ok:true, value:o.value, text:o.text};
+}
+"""
+
+OPTION_EXISTS_JS = r"""
+([sel, text]) => {
+  const n = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const el = document.querySelector(sel);
+  return !!el && [...el.options].some(o => n(o.text) === n(text));
+}
+"""
+
+OPTION_VALUES_JS = r"""
+([sel, text]) => {
+  const n = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const el = document.querySelector(sel);
+  return el ? [...el.options].filter(o => n(o.text) === n(text)).map(o => o.value) : [];
+}
+"""
+
+SET_BY_VALUE_JS = r"""
+([sel, value]) => {
+  const el = document.querySelector(sel);
+  if (!el) return false;
+  if (window.jQuery) jQuery(el).val(value).trigger('change');
+  else { el.value = value; el.dispatchEvent(new Event('change', {bubbles:true})); }
+  return el.value === value;
+}
+"""
+
+SET_INPUT_JS = r"""
+([sel, value]) => {
+  const el = document.querySelector(sel);
+  if (!el) return false;
+  if (el.disabled) el.disabled = false;
+  el.value = value;
+  el.dispatchEvent(new Event('input', {bubbles:true}));
+  el.dispatchEvent(new Event('change', {bubbles:true}));
+  return true;
+}
+"""
+
+CAL_EVENTS_JS = r"""
+() => [...document.querySelectorAll('.calendarapp-content .fc-event')].map((e, i) => {
+  const td = e.closest('[data-date]');
+  const txt = (e.innerText || '').replace(/\s+/g, ' ').trim();
+  const m = txt.match(/^(AM|PM)\s*(\d+)\s*slots?/i);
+  const bg = getComputedStyle(e).backgroundColor;
+  e.setAttribute('data-pnp-idx', i);
+  return {idx:i, date: td ? td.getAttribute('data-date') : null,
+          title: m ? m[1].toUpperCase() : txt.slice(0,2).toUpperCase(),
+          slots: m ? parseInt(m[2]) : 0,
+          available: bg.replace(/\s/g,'') === 'rgb(55,136,216)', bg};
+})
+"""
+
+
+def esc(s) -> str:
+    return (str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
+
+class Encoder:
+    def __init__(self, book, encoder_name: str, log_dir: Path, auto_confirm: bool = False,
+                 payment_checkpoint: bool = False, profile_checkpoint: bool = False,
+                 schedule_checkpoint: bool = False, keep_open_on_error: bool = True):
+        self.book = book
+        self.auto = auto_confirm
+        self.payment_checkpoint = payment_checkpoint
+        self.profile_checkpoint = profile_checkpoint
+        self.schedule_checkpoint = schedule_checkpoint
+        self.keep_open_on_error = keep_open_on_error
+        self.encoder = encoder_name
+        self.log_dir = log_dir
+        log_dir.mkdir(exist_ok=True)
+        self.log_path = log_dir / f"encode_log_{datetime.now(PH_TZ):%Y%m%d}.csv"
+        self.stop_requested = False
+
+    # ---------- logging ----------
+    def log(self, rec: Record, step: str, result: str, detail: str = ""):
+        if getattr(self, "_t_last", None) is not None:
+            detail = f"{detail} (+{time.time() - self._t_last:.1f}s)".strip()
+        self._t_last = time.time()
+        new = not self.log_path.exists()
+        with open(self.log_path, "a", newline="", encoding="utf-8-sig") as f:
+            w = csv.writer(f)
+            if new:
+                w.writerow(["Time", "Row", "Email", "Step", "Result", "Detail", "Encoder"])
+            w.writerow([datetime.now(PH_TZ).strftime("%Y-%m-%d %H:%M:%S"), rec.row,
+                        rec.get("Email"), step, result, detail, self.encoder])
+        print(f"[row {rec.row}] {step}: {result} {detail}")
+
+    # ---------- panel / approvals ----------
+    def panel(self, page, key, title, html, buttons):
+        try:
+            page.evaluate(PANEL_JS, {"key": key, "title": title, "html": html, "buttons": buttons})
+        except Exception:
+            pass  # nagna-navigate pa ang page
+
+    def take_action(self, page):
+        try:
+            a = page.evaluate("() => { const a = window.__pnpAction || null; window.__pnpAction = null; return a; }")
+        except Exception:
+            return None
+        return a
+
+    def wait_for(self, page, done, key, title, html, buttons, poll=0.5):
+        """Hinihintay na matapos ang hakbang (done() == True) o pumindot ang encoder ng button."""
+        last_hb = time.time()
+        while True:
+            if hasattr(self.book, "heartbeat") and time.time() - last_hb > 30:
+                self.book.heartbeat(self.encoder, busy=True)
+                last_hb = time.time()
+            if page.is_closed():
+                raise StopAll("Isinara ang browser")
+            self.panel(page, key, title, html, buttons)
+            a = self.take_action(page)
+            if a == "stop":
+                raise StopAll("Pinindot ang STOP")
+            if a:
+                return a
+            try:
+                if done():
+                    return "done"
+            except Exception:
+                pass
+            time.sleep(poll)
+
+    def std_buttons(self, extra=None):
+        b = list(extra or [])
+        b.append({"id": "reject", "label": "REJECT (laktawan)", "color": "#C00000"})
+        b.append({"id": "stop", "label": "STOP lahat", "color": "#595959"})
+        return b
+
+    def summary_html(self, rec: Record, keys: list[str], note: str = "") -> str:
+        dflt = set(rec.used_defaults())
+        rows = []
+        for k in keys:
+            v = rec.get(k)
+            if k == "Birth Date" and rec.birthdate:
+                v = rec.birthdate.strftime("%m/%d/%Y")
+            if k == "Password":
+                v = "•" * 8
+            mark = ' <span style="color:#2E7D32">(default)</span>' if k in dflt else ""
+            hi = k in ("Given Name", "Middle Name", "Surname", "Birth Date", "PWD ID Number",
+                       "PWD Category", "First Time Job Seeker")
+            style = "background:#FFF2CC;" if hi else ""
+            rows.append(f'<tr style="{style}"><td style="color:#555;padding:2px 6px 2px 0;vertical-align:top">{esc(k)}</td>'
+                        f'<td style="font-weight:bold">{esc(v) or "<i style=color:#999>(blangko)</i>"}{mark}</td></tr>')
+        return (f'<div style="margin-bottom:6px">Row {rec.row} · {esc(rec.get("Email"))}</div>'
+                f'{note}<table style="border-collapse:collapse;font-size:13px">{"".join(rows)}</table>')
+
+    # ---------- field helpers ----------
+    def select_text(self, page, sel, text, label):
+        if not text:
+            return
+        r = page.evaluate(SELECT_BY_TEXT_JS, [sel, text])
+        if not r.get("ok"):
+            raise ValueError(f"{label}: {r.get('reason')}")
+
+    def wait_option(self, page, sel, text, label, timeout=20):
+        end = time.time() + timeout
+        while time.time() < end:
+            if page.evaluate(OPTION_EXISTS_JS, [sel, text]):
+                return True
+            time.sleep(0.3)
+        raise ValueError(f'{label}: hindi lumabas ang "{text}" sa listahan')
+
+    def toggle(self, page, sel):
+        """I-click ang checkbox (puwedeng may sariling modal ang site)."""
+        try:
+            page.locator(sel).first.click(timeout=3000)
+        except Exception:
+            page.evaluate("(s) => document.querySelector(s).click()", sel)
+        time.sleep(0.5)
+
+    def fill(self, page, sel, value):
+        if value == "":
+            return
+        loc = page.locator(sel)
+        if loc.count() and loc.first.is_enabled():
+            loc.first.fill(value)
+        else:
+            page.evaluate(SET_INPUT_JS, [sel, value])
+
+    # ==================================================================
+    # AUTO-CONFIRM helpers (naka-approve na sa ERP, kaya walang checkpoint)
+    # ==================================================================
+    ERROR_SELECTORS = (".swal2-html-container, .swal2-title, .invalid-feedback, .alert-danger, "
+                       ".text-danger, .error, .help-block, label.error")
+
+    def status(self, page, rec: Record, step: str, note: str = ""):
+        html = (f'<div>Row {rec.row} · {esc(rec.get("Email"))}</div>'
+                f'<div style="margin-top:6px;font-size:15px"><b>{esc(step)}</b></div>'
+                f'<div style="color:#555;margin-top:4px">{esc(note)}</div>'
+                '<div style="margin-top:8px;color:#2E7D32">Auto mode: naka-approve na sa ERP, '
+                'kaya ang program na ang magki-click ng lahat.</div>')
+        self.panel(page, f"auto{rec.row}{step}", "PNP Auto Encoder — AUTO", html,
+                   [{"id": "stop", "label": "STOP lahat", "color": "#595959"}])
+
+    def check_stop(self, page):
+        if page.is_closed():
+            raise StopAll("Isinara ang browser")
+        if self.take_action(page) == "stop":
+            raise StopAll("Pinindot ang STOP")
+
+    def page_errors(self, page) -> str:
+        try:
+            texts = page.evaluate("""(sel) => [...document.querySelectorAll(sel)]
+                .filter(e => e.offsetParent !== null && (e.innerText || '').trim())
+                .map(e => e.innerText.trim()).slice(0, 5)""", self.ERROR_SELECTORS)
+            return " | ".join(dict.fromkeys(t.replace("\n", " ")[:160] for t in texts))
+        except Exception:
+            return ""
+
+    def wait_until(self, page, cond, timeout: float, what: str):
+        end = time.time() + timeout
+        while time.time() < end:
+            self.check_stop(page)
+            try:
+                if cond():
+                    return True
+            except Exception:
+                pass
+            time.sleep(0.4)
+        err = self.page_errors(page)
+        raise ValueError(f"{what} (hindi natapos sa {int(timeout)}s){': ' + err if err else ''}")
+
+    def click_visible(self, page, locators, timeout: float, what: str):
+        end = time.time() + timeout
+        while time.time() < end:
+            self.check_stop(page)
+            for loc in locators:
+                try:
+                    l = loc.first
+                    if l.count() and l.is_visible() and l.is_enabled():
+                        l.click()
+                        return True
+                except Exception:
+                    pass
+            time.sleep(0.3)
+        err = self.page_errors(page)
+        raise ValueError(f"Hindi makita ang button: {what}{': ' + err if err else ''}")
+
+    def btn(self, page, pattern):
+        rx = re.compile(pattern, re.I)
+        return [page.get_by_role("button", name=rx), page.get_by_role("link", name=rx)]
+
+    # ==================================================================
+    # Terms & Conditions (8 checkbox sa 4 na hakbang) — automatic
+    # ==================================================================
+    def accept_terms(self, page) -> bool:
+        agree = page.locator("input[name=agree]").first
+        if agree.is_checked():
+            return True
+        try:
+            agree.click(timeout=3000)
+        except Exception:
+            page.evaluate("() => document.querySelector('input[name=agree]').click()")
+        time.sleep(0.4)
+        for _ in range(8):
+            # lagyan ng check ang lahat ng nakikitang checkbox sa modal
+            boxes = page.locator("input[name='term_con[]']:visible")
+            for i in range(boxes.count()):
+                b = boxes.nth(i)
+                if not b.is_checked():
+                    try:
+                        b.click(timeout=2000)
+                    except Exception:
+                        b.evaluate("el => { el.checked = true; el.dispatchEvent(new Event('change', {bubbles:true})); }")
+            fin = page.locator("a[href='#finish']:visible")
+            if fin.count():
+                fin.first.click()
+                time.sleep(0.4)
+                break
+            nxt = page.locator("a[href='#next']:visible")
+            if nxt.count():
+                nxt.first.click()
+                time.sleep(0.3)
+            else:
+                break
+        time.sleep(0.2)
+        return page.locator("input[name=agree]").first.is_checked()
+
+    # ==================================================================
+    # STEP 1: Registration
+    # ==================================================================
+    def register(self, page, rec: Record):
+        page.goto(f"{BASE}/register", wait_until="domcontentloaded")
+        page.wait_for_selector("input[name=email]")
+        self.fill(page, "input[name=email]", rec.get("Email"))
+        self.fill(page, "input[name=password]", rec.get("Password"))
+        self.fill(page, "input[name=confirm_password]", rec.get("Password"))
+        self.fill(page, "input[name=firstname]", rec.get("Given Name").upper())
+        self.fill(page, "input[name=middlename]", rec.get("Middle Name").upper())
+        self.fill(page, "input[name=surname]", rec.get("Surname").upper())
+        if norm_qualifier(rec.get("Qualifier")):
+            self.select_text(page, "select[name=qualifier]", norm_qualifier(rec.get("Qualifier")), "Qualifier")
+        self.select_text(page, "select[name=gender]", rec.get("Sex"), "Sex")
+        self.set_birthday(page, rec.birthdate, "%Y-%m-%d")  # hinihingi ng site: yyyy-mm-dd
+        page.keyboard.press("Escape")
+        terms_ok = self.accept_terms(page)
+        step1 = ("1. Naka-check na ng app ang Terms (8 checkbox) at Agree.<br>" if terms_ok else
+                 '1. <span style="color:#C00000">Hindi ma-check ng app ang Terms.</span> '
+                 "Lagyan ng check ang 8 checkbox → <b>Agree</b><br>")
+
+        html = self.summary_html(rec, ["Email", "Password", "Given Name", "Middle Name", "Surname",
+                                       "Qualifier", "Sex", "Birth Date"],
+            note=('<div style="background:#E2EFDA;padding:6px;border-radius:6px;margin-bottom:6px">'
+                  f'<b>Gawin ng encoder:</b><br>{step1}'
+                  '2. Pindutin ang <b>CREATE ACCOUNT</b><br>3. <b>Approval #1:</b> ikumpara ang Review sa data dito → '
+                  '<b>Confirm &amp; Create Account</b><br>4. <b>Approval #2:</b> <b>Yes, Create Account</b><br>'
+                  '<i>Hindi na mae-edit ang pangalan at birth date pagkatapos.</i></div>'))
+        if self.auto:
+            a = self.auto_register(page, rec, terms_ok)
+        else:
+            a = self.wait_for(page, lambda: "/signin" in page.url, f"reg{rec.row}",
+                              "Registration — Approval #1 at #2", html,
+                              self.std_buttons([{"id": "has_account", "label": "May account na", "color": "#7F6000"}]))
+        if a == "reject":
+            raise Rejected("Registration")
+        if a == "has_account":
+            self.log(rec, "Registration", "Nilaktawan", "may account na raw")
+        else:
+            self.click_ok(page)
+            self.log(rec, "Registration", "OK")
+        self.book.write(rec, **{"Status": "Account Created", "Encoder": self.encoder,
+                                 "Approved At": datetime.now(PH_TZ).strftime("%Y-%m-%d %H:%M")})
+
+    SET_BIRTHDAY_JS = """([iso, shown]) => {
+        const el = document.querySelector('input[name=birthday]');
+        if (!el) return false;
+        if (window.jQuery) {
+          const dp = jQuery(el).data('daterangepicker');
+          if (dp && window.moment) {
+            const m = window.moment(iso, 'YYYY-MM-DD');
+            dp.setStartDate(m); dp.setEndDate(m);
+          }
+        }
+        el.value = shown;
+        el.dispatchEvent(new Event('input', {bubbles:true}));
+        el.dispatchEvent(new Event('change', {bubbles:true}));
+        if (window.jQuery) { jQuery(el).trigger('change'); jQuery(el).trigger('blur'); }
+        return el.value;
+    }"""
+
+    def set_birthday(self, page, bd: date, fmt: str):
+        return page.evaluate(self.SET_BIRTHDAY_JS, [bd.isoformat(), bd.strftime(fmt)])
+
+    def auto_register(self, page, rec: Record, terms_ok: bool) -> str:
+        if not terms_ok:
+            raise ValueError("Hindi ma-check ang Terms & Conditions")
+        self.status(page, rec, "Registration", "CREATE ACCOUNT → Confirm → Yes")
+        self.click_visible(page, self.btn(page, r"^\s*create account\s*$"), 10, "CREATE ACCOUNT")
+        confirm = self.btn(page, r"confirm\s*&\s*create account")
+        end = time.time() + 15
+        date_retry = False
+        while time.time() < end:
+            self.check_stop(page)
+            if any(l.first.count() and l.first.is_visible() for l in confirm):
+                break
+            err = self.page_errors(page)
+            m = re.search(r"format\s+(yyyy-mm-dd|mm/dd/yyyy)", err, re.I)
+            if m and not date_retry:
+                date_retry = True
+                fmt = "%Y-%m-%d" if m.group(1).lower() == "yyyy-mm-dd" else "%m/%d/%Y"
+                self.set_birthday(page, rec.birthdate, fmt)
+                self.log(rec, "Registration", "Inayos ang birth date", f"format {m.group(1)}")
+                self.click_ok(page, timeout=0.5)
+                self.click_visible(page, self.btn(page, r"^\s*create account\s*$"), 10, "CREATE ACCOUNT")
+                time.sleep(0.5)
+                continue
+            if re.search(r"already|taken|exist|registered|ginagamit", err, re.I):
+                raise ValueError("Registered na ang email sa pnpclearance.ph pero hindi tugma ang password "
+                                 f"(hindi maka-login). Site: {err}")
+            time.sleep(0.4)
+        self.click_visible(page, confirm, 3, "Confirm & Create Account")
+        self.click_visible(page, self.btn(page, r"yes,?\s*create account"), 10, "Yes, Create Account")
+        self.wait_until(page, lambda: "/signin" in page.url, 30, "Hindi natapos ang registration")
+        return "done"
+
+    def click_ok(self, page, timeout=4):
+        end = time.time() + timeout
+        while time.time() < end:
+            try:
+                btn = page.locator(".swal2-confirm:visible, button:has-text('OK'):visible").first
+                if btn.count():
+                    btn.click()
+                    return True
+            except Exception:
+                pass
+            time.sleep(0.3)
+        return False
+
+    # ==================================================================
+    # STEP 2: Login
+    # ==================================================================
+    def try_login(self, page, rec: Record, timeout: float = 20) -> tuple[bool, str]:
+        """Sinusubukang mag-login. Ibinabalik ang (naka-login?, mensahe ng site kung pumalya)."""
+        page.goto(f"{BASE}/signin", wait_until="domcontentloaded")
+        self.click_ok(page, timeout=1)
+        page.wait_for_selector("input[type=email], input[placeholder=Email]")
+        page.locator("input[type=email], input[placeholder=Email]").first.fill(rec.get("Email"))
+        page.locator("input[type=password]").first.fill(rec.get("Password"))
+        page.get_by_role("button", name=re.compile("sign in", re.I)).first.click()
+        start = time.time()
+        end = start + timeout
+        settled_since = None
+        while time.time() < end:
+            if "/signin" not in page.url:
+                self.log(rec, "Login", "pumasok", f"{time.time() - start:.1f}s")
+                self.dismiss_2fa(page, wait=4)
+                return True, ""
+            err = self.page_errors(page)
+            if err and time.time() - start > 0.8:
+                return False, err
+            # mabilis na pagtukoy ng palpak na login: tapos na ang network pero nasa /signin pa rin
+            try:
+                page.wait_for_load_state("networkidle", timeout=500)
+                settled_since = settled_since or time.time()
+                if time.time() - settled_since > 2.5:
+                    return False, self.page_errors(page)
+            except Exception:
+                settled_since = None
+            time.sleep(0.2)
+        return False, self.page_errors(page)
+
+    def login(self, page, rec: Record):
+        ok, err = self.try_login(page, rec, timeout=30)
+        if not ok:
+            raise ValueError("Hindi naka-login (mali ang email/password o may error sa site)"
+                             + (f": {err}" if err else ""))
+        self.log(rec, "Login", "OK")
+
+    def is_registered(self, page, rec: Record) -> bool:
+        """Tinitingnan mismo sa pnpclearance.ph kung naka-register na ang email:
+        kapag nakapag-login gamit ang email at password, registered na."""
+        if self.auto:
+            self.status(page, rec, "Tinitingnan kung registered na", "Login sa pnpclearance.ph")
+        ok, err = self.try_login(page, rec, timeout=15)
+        self.log(rec, "Check registered", "OO" if ok else "HINDI", err)
+        if not ok:
+            # linisin ang session/popup bago mag-register
+            try:
+                page.context.clear_cookies()
+            except Exception:
+                pass
+        return ok
+
+    REMIND_SEL = ("button:has-text('Remind Me Later'):visible, a:has-text('Remind Me Later'):visible, "
+                  "button:has-text('Remind me later'):visible, a:has-text('Remind me later'):visible")
+
+    def dismiss_2fa(self, page, wait: float = 0):
+        """Pinipindot ang "Remind Me Later" sa 2FA popup (hindi ino-on ang 2FA).
+        wait>0: hinihintay sandali ang popup pagkatapos mag-login, pero tumitigil agad
+        kapag lumabas at napindot na, o kapag tapos nang mag-load ang page at walang popup."""
+        end = time.time() + wait
+        loaded_at = None
+        while True:
+            try:
+                b = page.locator(self.REMIND_SEL).first
+                if b.count():
+                    b.click(timeout=2000)
+                    try:
+                        b.wait_for(state="hidden", timeout=2000)
+                    except Exception:
+                        pass
+                    print("  2FA popup: pinindot ang Remind Me Later")
+                    return True
+            except Exception:
+                pass
+            if time.time() >= end:
+                return False
+            try:
+                page.wait_for_load_state("load", timeout=150)
+                loaded_at = loaded_at or time.time()
+                if time.time() - loaded_at > 1.2:  # tapos nang mag-load, walang popup
+                    return False
+            except Exception:
+                pass
+            time.sleep(0.1)
+
+    # ==================================================================
+    # STEP 3: Profile
+    # ==================================================================
+    def profile(self, page, rec: Record):
+        page.goto(f"{BASE}/view/Applicant", wait_until="domcontentloaded")
+        page.wait_for_selector("#civilstatus")
+        self.dismiss_2fa(page)
+        before = self.snapshot_form(page)  # blangko kapag bagong account, kaya walang lalabas
+        expect: list[tuple[str, str, str, str]] = []  # (selector, label, kind, expected text)
+
+        def S(sel, text, label, required=True):
+            """Pumili sa dropdown; kapag blangko at optional, ibalik sa walang pinili."""
+            if text:
+                self.select_text(page, sel, text, label)
+            elif not required:
+                page.evaluate(SET_BY_VALUE_JS, [sel, ""])
+            expect.append((sel, label, "select", text))
+
+        def T(sel, value, label):
+            """Text field: laging ina-update; kapag blangko sa ERP, binubura ang lumang laman."""
+            loc = page.locator(sel)
+            if not loc.count():
+                return
+            if loc.first.is_disabled():
+                return  # naka-lock ng site (hal. pangalan)
+            loc.first.fill(value or "")
+            expect.append((sel, label, "text", value or ""))
+
+        S("#qualifier", norm_qualifier(rec.get("Qualifier")), "Qualifier", required=False)
+        S("#gender", rec.get("Sex"), "Sex")
+        S("#civilstatus", rec.get("Civil Status"), "Civil Status")
+        if rec.get("Birth Cert Reg #"):  # wala na sa ERP: kapag blangko, hindi ginagalaw ang nasa site
+            T("#brn", rec.get("Birth Cert Reg #"), "Birth Cert Reg #")
+
+        # PWD
+        pwd_checked = page.locator("#pwd").is_checked()
+        if rec.is_pwd != pwd_checked:
+            self.toggle(page, "#pwd")
+        if rec.is_pwd:
+            page.wait_for_function("() => !document.querySelector('#pwdnum').disabled", timeout=5000)
+            T("#pwdnum", rec.get("PWD ID Number"), "PWD ID Number")
+            S("#pwd_category", rec.get("PWD Category"), "PWD Category")
+
+        S("#nationality", rec.get("Nationality"), "Nationality")
+        S("#birthplace", rec.get("Birth Place"), "Birth Place")
+        if norm(rec.get("Birth Place")) == "other country":
+            page.evaluate(SET_INPUT_JS, ["#birthplaceother", rec.get("Birth Place (Other Country)")])
+        T("#houseno", rec.get("House No/Building/Street"), "House No/Building/Street")
+
+        # Province -> City -> Barangay (may duplicate na pangalan ng probinsya, hal. MAGUINDANAO)
+        prov, city, brgy = rec.get("Province"), rec.get("City/Municipality"), rec.get("Barangay")
+        values = page.evaluate(OPTION_VALUES_JS, ["#province", prov])
+        if not values:
+            raise ValueError(f'Province: walang "{prov}" sa listahan')
+        found = False
+        for v in values:
+            page.evaluate(SET_BY_VALUE_JS, ["#province", v])
+            try:
+                self.wait_option(page, "#city", city, "City/Municipality", timeout=12)
+                found = True
+                break
+            except ValueError:
+                continue
+        if not found:
+            raise ValueError(f'City/Municipality: walang "{city}" sa {prov}')
+        expect.append(("#province", "Province", "select", prov))
+        S("#city", city, "City/Municipality")
+        self.wait_option(page, "#barangay", brgy, "Barangay")
+        S("#barangay", brgy, "Barangay")
+
+        self.type_mobile(page, "#cellphone", rec.get("Mobile Number"))
+        expect.append(("#cellphone", "Mobile Number", "mobile", rec.get("Mobile Number")))
+        T("#telephone", "", "Telephone")                   # wala na sa ERP: laging blangko
+        T("#height", rec.get("Height (cm)"), "Height (cm)")
+        T("#weight", rec.get("Weight (kg)"), "Weight (kg)")
+        S("#complexion", rec.get("Complexion"), "Complexion")
+        T("#identifyingmarks", "", "Identifying Marks")    # wala na sa ERP: laging blangko
+        S("#bloodtype", rec.get("Blood Type"), "Blood Type")
+        S("#religion", rec.get("Religion"), "Religion")
+        S("#educationlevel", rec.get("Educational Attainment"), "Educational Attainment")
+        occ = rec.get("Occupation")
+        if not page.evaluate(OPTION_EXISTS_JS, ["#occupation", occ]):
+            occ = "Others"
+        S("#occupation", occ, "Occupation")
+
+        for who, pre in (("Father's", "father"), ("Mother's", "mother")):
+            T(f"#{pre}givenname", rec.get(f"{who} Given Name").upper(), f"{who} Given Name")
+            T(f"#{pre}middlename", rec.get(f"{who} Middle Name").upper(), f"{who} Middle Name")
+            T(f"#{pre}surname", rec.get(f"{who} Surname").upper(), f"{who} Surname")
+            S(f"#{pre}qualifier", norm_qualifier(rec.get(f"{who} Qualifier")), f"{who} Qualifier", required=False)
+            S(f"#{pre}birthplace", rec.get(f"{who} Birth Place"), f"{who} Birth Place", required=False)
+        T("#spousegivenname", rec.get("Spouse Given Name").upper(), "Spouse Given Name")
+        T("#spousemiddlename", rec.get("Spouse Middle Name").upper(), "Spouse Middle Name")
+        T("#spousesurname", rec.get("Spouse Surname").upper(), "Spouse Surname")
+        S("#spousequalifier", norm_qualifier(rec.get("Spouse Qualifier")), "Spouse Qualifier", required=False)
+
+        # Pagsusuri: basahin ulit ang form at ikumpara sa ERP bago mag-SAVE PROFILE
+        self.verify_profile(page, rec, expect)
+
+        # FTJS: ang checkbox ay nagbubukas ng YES/NO — ang encoder ang pipindot ng YES
+        ftjs_note = ""
+        if rec.is_ftjs and not page.locator("#ftjs").is_checked():
+            self.toggle(page, "#ftjs")
+            yes = page.locator("#ftjs_yes:visible")
+            if yes.count():
+                yes.first.click()
+                time.sleep(0.5)
+            ftjs_note = ('<div style="background:#FCE4D6;padding:6px;border-radius:6px;margin-bottom:6px">'
+                         '<b>First Time Job Seeker = YES</b> (naka-check na ng app). One-time FREE clearance ito: '
+                         'siguraduhing may barangay certification bago mag-SAVE PROFILE.</div>')
+
+        keys = ["Civil Status", "PWD ID Number", "PWD Category", "First Time Job Seeker", "Nationality",
+                "Birth Place", "House No/Building/Street", "Province", "City/Municipality", "Barangay",
+                "Mobile Number", "Height (cm)", "Weight (kg)", "Complexion", "Blood Type", "Religion",
+                "Educational Attainment", "Occupation"]
+        html = self.summary_html(rec, keys, note=ftjs_note + (
+            '<div style="background:#E2EFDA;padding:6px;border-radius:6px;margin-bottom:6px">'
+            '<b>Approval #3:</b> suriin ang form, tapos pindutin ang <b>SAVE PROFILE</b> sa site.</div>'))
+        start_url = page.url
+        diffs = self.record_diffs(before, expect)
+        diff_html = self.diff_table_html(diffs)
+        if diffs:
+            self.log(rec, "May record na", f"{len(diffs)} hindi tugma",
+                     "; ".join(f"{l}: {o!r}->{n!r}" for l, o, n in diffs)[:400])
+            html = html.replace("<b>Approval #3:</b>", diff_html + "<b>Approval #3:</b>", 1)
+        if self.auto and (self.profile_checkpoint or diffs):
+            cp_keys = ["Sex", "Civil Status", "Birth Date", "PWD ID Number", "PWD Category",
+                       "First Time Job Seeker", "Nationality", "Birth Place", "House No/Building/Street",
+                       "Province", "City/Municipality", "Barangay", "Mobile Number", "Height (cm)",
+                       "Weight (kg)", "Complexion", "Blood Type", "Religion", "Educational Attainment",
+                       "Occupation", "Father's Given Name", "Father's Surname", "Mother's Given Name",
+                       "Mother's Surname", "Spouse Given Name", "Spouse Surname"]
+            cp_html = self.summary_html(rec, cp_keys, note=ftjs_note + diff_html + (
+                '<div style="background:#FFF2CC;padding:8px;border-radius:6px;margin-bottom:6px">'
+                '<b>CHECKPOINT: PROFILE</b><br>Napunan na at nasuri ng program ang form (tugma sa ERP). '
+                'Tingnan ang form sa site. Kung tama, pindutin ang <b>I-SAVE ANG PROFILE</b>.<br>'
+                'Puwede mo ring itama mismo sa site bago pindutin.</div>'))
+            title = ("May record na — HINDI TUGMA sa ERP" if diffs else "Profile — suriin bago i-save")
+            a = self.wait_for(page, lambda: False, f"profcp{rec.row}", title, cp_html,
+                              [{"id": "save", "label": "I-SAVE ANG PROFILE", "color": "#1a7f37"},
+                               {"id": "reject", "label": "MAY MALI (huwag i-save)", "color": "#C00000"},
+                               {"id": "stop", "label": "STOP lahat", "color": "#595959"}])
+            if a == "stop":
+                raise StopAll()
+            if a == "reject":
+                raise Rejected("Profile")
+            self.log(rec, "Profile checkpoint", "Inaprubahan ng encoder")
+        if self.auto:
+            self.status(page, rec, "Profile", "SAVE PROFILE")
+            self.click_visible(page, self.btn(page, r"^\s*save profile\s*$"), 10, "SAVE PROFILE")
+            done = lambda: "/profile" in page.url and page.url != start_url
+            end = time.time() + 40
+            while not done():
+                self.check_stop(page)
+                if time.time() > end:
+                    err = self.page_errors(page)
+                    raise ValueError("Hindi na-save ang profile" + (f": {err}" if err else ""))
+                try:  # posibleng may "Are you sure?" na confirmation
+                    c = page.locator(".swal2-confirm:visible")
+                    if c.count() and not re.search(r"error|invalid|required", self.page_errors(page), re.I):
+                        c.first.click()
+                except Exception:
+                    pass
+                time.sleep(0.5)
+            a = "done"
+        else:
+            a = self.wait_for(page, lambda: "/profile" in page.url and page.url != start_url,
+                              f"prof{rec.row}", "Profile — Approval #3", html, self.std_buttons())
+        if a == "reject":
+            raise Rejected("Profile")
+        self.click_ok(page, timeout=2)
+        self.dismiss_2fa(page)
+        self.log(rec, "Profile", "OK")
+        self.book.write(rec, **{"Status": "Profile Saved", "Encoder": self.encoder,
+                                 "Approved At": datetime.now(PH_TZ).strftime("%Y-%m-%d %H:%M")})
+
+    SNAPSHOT_JS = r"""() => {
+      const out = {};
+      document.querySelectorAll('input[id], select[id], textarea[id]').forEach(el => {
+        if (el.type === 'hidden' || el.type === 'password') return;
+        if (el.tagName === 'SELECT') { const o = el.selectedOptions[0]; out[el.id] = (!o || o.value === '') ? '' : o.text; }
+        else if (el.type === 'checkbox') out[el.id] = el.checked ? 'YES' : 'NO';
+        else out[el.id] = el.value || '';
+      });
+      return out;
+    }"""
+
+    def snapshot_form(self, page) -> dict:
+        """Binabasa ang DATING laman ng profile (registered na) bago palitan ng program."""
+        try:
+            page.wait_for_load_state("networkidle", timeout=2500)
+        except Exception:
+            pass
+        try:
+            return page.evaluate(self.SNAPSHOT_JS) or {}
+        except Exception:
+            return {}
+
+    @staticmethod
+    def record_diffs(before: dict, expect) -> list[tuple[str, str, str]]:
+        """Mga field na MAY LAMAN na sa site pero iba sa galing ERP: (label, dati, bago)."""
+        out, seen = [], set()
+        for sel, label, kind, exp in expect:
+            key = sel.lstrip("#")
+            if key not in before or label in seen:
+                continue
+            old = (before.get(key) or "").strip()
+            new = (exp or "").strip()
+            if kind == "mobile":
+                o, n = re.sub(r"\D", "", old)[-10:], re.sub(r"\D", "", new)[-10:]
+                if len(o) < 10 or o == n:  # blangkong mask ("0__________") = walang laman
+                    continue
+            elif not old or re.sub(r"^-+|-+$", "", norm(old)) in ("", "select", "please select") \
+                    or norm(old) == norm(new):
+                continue
+            seen.add(label)
+            out.append((label, old, new))
+        return out
+
+    @staticmethod
+    def diff_table_html(diffs) -> str:
+        if not diffs:
+            return ""
+        rows = "".join(f'<tr><td style="padding:2px 4px"><b>{esc(l)}</b></td>'
+                       f'<td style="padding:2px 4px;color:#C00000">{esc(o)}</td>'
+                       f'<td style="padding:2px 4px;color:#1a7f37">{esc(n) or "<i>(blangko)</i>"}</td></tr>'
+                       for l, o, n in diffs)
+        return ('<div style="background:#FCE4D6;padding:8px;border-radius:6px;margin-bottom:6px">'
+                '<b>MAY RECORD NA sa pnpclearance.ph — HINDI TUGMA sa ERP</b><br>'
+                'Papalitan ng galing ERP kapag pinindot ang I-SAVE. Kung ang dati ang tama, '
+                'pindutin ang MAY MALI at itama muna sa ERP.'
+                '<table style="width:100%;border-collapse:collapse;margin-top:4px;font-size:12px">'
+                '<tr style="background:#f4cbb3"><th align=left>Field</th><th align=left>Dati (site)</th>'
+                f'<th align=left>Bago (ERP)</th></tr>{rows}</table></div>')
+
+    READ_FIELD_JS = r"""
+    (sel) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      if (el.tagName === 'SELECT') {
+        const o = el.selectedOptions[0];
+        return (!o || o.value === '') ? '' : o.text;
+      }
+      return el.value;
+    }
+    """
+
+    def type_mobile(self, page, sel: str, mobile: str):
+        """May input mask ang site ("0__________"): i-type ang 10 digits (walang 0 sa umpisa)
+        gamit ang keyboard para gumana ang mask. Gumagana kahit 09... o 9... ang nasa ERP."""
+        digits = re.sub(r"\D", "", mobile or "")[-10:]
+        loc = page.locator(sel).first
+        if not loc.count() or loc.is_disabled():
+            return
+        loc.click()
+        page.keyboard.press("ControlOrMeta+a")
+        page.keyboard.press("Backspace")
+        time.sleep(0.1)
+        val = loc.input_value()
+        # kung walang mask (walang nakahandang 0), i-type ang buong 0 + 10 digits
+        to_type = digits if val.startswith("0") else "0" + digits
+        page.keyboard.type(to_type, delay=25)
+        time.sleep(0.2)
+        got = re.sub(r"\D", "", loc.input_value())
+        if got[-10:] != digits:  # fallback: ilagay nang direkta
+            page.evaluate(SET_INPUT_JS, [sel, "0" + digits])
+
+    def verify_profile(self, page, rec: Record, expect):
+        """Ikinukumpara ang laman ng form sa data ng ERP. Isang beses inaayos;
+        kapag mali pa rin, HINDI isi-save ang profile."""
+        def mismatches():
+            out = []
+            for sel, label, kind, exp in expect:
+                got = page.evaluate(self.READ_FIELD_JS, sel)
+                if got is None:
+                    continue
+                if kind == "mobile":
+                    if re.sub(r"\D", "", got)[-10:] != re.sub(r"\D", "", exp)[-10:]:
+                        out.append((sel, label, kind, exp, got))
+                elif norm(got) != norm(exp):
+                    out.append((sel, label, kind, exp, got))
+            return out
+
+        bad = mismatches()
+        for sel, label, kind, exp, got in bad:  # isang beses na pag-aayos
+            try:
+                if kind == "select":
+                    if exp:
+                        self.select_text(page, sel, exp, label)
+                    else:
+                        page.evaluate(SET_BY_VALUE_JS, [sel, ""])
+                elif kind == "mobile":
+                    self.type_mobile(page, sel, exp)
+                else:
+                    page.locator(sel).first.fill(exp)
+            except Exception:
+                pass
+        if bad:
+            time.sleep(0.8)
+            bad = mismatches()
+        if bad:
+            detail = "; ".join(f'{l}: ERP="{e}" pero site="{g}"' for _, l, _, e, g in bad)
+            raise ValueError(f"Hindi tugma ang form sa ERP (hindi in-save): {detail}"[:480])
+        self.log(rec, "Profile check", "OK", f"{len(expect)} field ang tugma sa ERP")
+
+    # ==================================================================
+    # STEP 4: Appointment
+    # ==================================================================
+    def appointment(self, page, rec: Record):
+        page.goto(f"{BASE}/appointment", wait_until="domcontentloaded")
+        page.wait_for_selector("#purpose")
+        self.dismiss_2fa(page)
+        self.select_text(page, "#purpose", rec.get("Purpose"), "Purpose")
+        station_val = POLICE_STATIONS[norm(rec.get("Police Station"))]
+        if not page.evaluate(SET_BY_VALUE_JS, ["#pstation", station_val]):
+            raise ValueError("Hindi mapili ang Police Station")
+
+        if self.schedule_checkpoint:
+            return self.encoder_handles_rest(page, rec)
+        if True:
+            chosen = None
+            for _month in range(3):  # ngayong buwan + 2 susunod
+                try:
+                    page.wait_for_selector(".calendarapp-content .fc-event", timeout=15000)
+                except Exception:
+                    pass
+                events = page.evaluate(CAL_EVENTS_JS)
+                chosen = pick_slot(events, datetime.now(PH_TZ).replace(tzinfo=None))
+                if chosen:
+                    break
+                nxt = page.locator(".fc-next-button")
+                if not nxt.count():
+                    break
+                nxt.first.click()
+                time.sleep(1.5)
+            if not chosen:
+                raise ValueError("Walang available na slot sa susunod na 3 buwan")
+
+            page.locator(f".calendarapp-content .fc-event[data-pnp-idx='{chosen['idx']}']").click()
+            d = datetime.strptime(chosen["date"], "%Y-%m-%d")
+            label = f"{d:%b %d, %Y} {SLOT_LABEL[chosen['title']]}"
+            time.sleep(1)
+            sched = page.evaluate("() => (document.getElementById('dateschedule')||{}).innerText || ''")
+            if d.strftime("%b %d, %Y") not in sched:
+                raise ValueError(f"Hindi napili ang slot (nakita: {sched!r})")
+            self.click_ok(page, timeout=0.6)
+
+        for _ in range(2):
+            page.locator('a[href="#next"]').first.click()
+            time.sleep(0.4)
+
+        html = self.summary_html(rec, ["Purpose", "Police Station"], note=(
+            f'<div style="font-size:15px;margin:6px 0"><b>Schedule:</b> {esc(label)}<br>'
+            f'<span style="color:#555">({(chosen or {}).get("slots", "?")} slots natitira)</span></div>'
+            '<div style="background:#E2EFDA;padding:6px;border-radius:6px;margin-bottom:6px">'
+            '<b>Approval #4:</b> pindutin ang <b>SAVE APPOINTMENT</b>, tapos <b>Save</b> sa '
+            '"Are you sure?". <i>Hindi na ito mababawi.</i></div>'))
+        if self.auto:
+            self.status(page, rec, "Appointment", f"{label} → SAVE APPOINTMENT → Save")
+            self.click_visible(page, [page.locator('a[href="#finish"]')], 10, "SAVE APPOINTMENT")
+            self.click_visible(page, [page.locator(".swal2-confirm"),
+                                      page.get_by_role("button", name=re.compile(r"^\s*save\s*$", re.I))],
+                               10, "Save (Are you sure?)")
+            self.wait_until(page, lambda: "/viewTransaction" in page.url, 40, "Hindi na-save ang appointment")
+            a = "done"
+        else:
+            a = self.wait_for(page, lambda: "/viewTransaction" in page.url, f"appt{rec.row}",
+                              "Appointment — Approval #4", html, self.std_buttons())
+        if a == "reject":
+            raise Rejected("Appointment")
+        self.click_ok(page, timeout=4)
+        time.sleep(1)
+        return self.after_appointment_saved(page, rec, {"label": label, "date": d})
+
+    def after_appointment_saved(self, page, rec: Record, info: dict | None):
+        info = info or {}
+        label = info.get("label") or ""
+        d = info.get("date")
+
+        txs = parse_transactions(page.inner_text("body"))
+        tx = next((t for t in txs if d and d.strftime("%b %d, %Y") in t["appointment"]), txs[0] if txs else None)
+        if not tx:
+            raise ValueError("Na-save pero hindi mabasa ang Reference # sa Transaction History")
+        self.log(rec, "Appointment", "OK", f"{tx['reference']} {tx['appointment']}")
+        self.book.write(rec, **{
+            "Status": "Appointment Saved",
+            "Appointment Date": tx["appointment"] or label,
+            "Reference #": tx["reference"],
+            "Amount To Pay": tx["amount"],
+            "Payment Status": tx["status"] or "PENDING",
+            "Encoder": self.encoder,
+            "Approved At": datetime.now(PH_TZ).strftime("%Y-%m-%d %H:%M"),
+            "Remarks / Error": "",
+        })
+        done_html = (f'<div>Reference #: <b style="font-size:16px">{esc(tx["reference"])}</b><br>'
+                     f'Appointment: {esc(tx["appointment"])}<br>Amount: ₱{esc(tx["amount"])}<br><br>'
+                     '<b>Ang pagbabayad (LandBank/GCash) ay gagawin ng tao.</b> '
+                     'Pindutin ang TULOY para sa susunod na applicant.</div>')
+        if self.payment_checkpoint:
+            self.payment_step(page, rec, tx)
+            return
+        if self.auto:
+            self.panel(page, f"done{rec.row}", "TAPOS — Appointment Saved", done_html, [])
+            time.sleep(2)
+            return
+        a = self.wait_for(page, lambda: False, f"done{rec.row}", "TAPOS — Appointment Saved", done_html,
+                          [{"id": "next", "label": "TULOY", "color": "#1a7f37"},
+                           {"id": "stop", "label": "STOP lahat", "color": "#595959"}])
+        if a == "stop":
+            raise StopAll()
+
+    def encoder_handles_rest(self, page, rec: Record):
+        """PAUSE: napili na ang Purpose at Police Station. Mula SCHEDULE hanggang PAYMENT,
+        ang ENCODER na ang gagawa. Pagkatapos, pipindutin niya ang TAPOS NA."""
+        self.log(rec, "Appointment", "PAUSE", "encoder na ang bahala sa schedule hanggang payment")
+        html = self.summary_html(rec, ["Purpose", "Police Station"], note=(
+            '<div style="background:#FFF2CC;padding:8px;border-radius:6px;margin-bottom:6px">'
+            '<b>NAKA-PAUSE ANG AUTOMATION</b><br>'
+            'Napili na ang Purpose at Police Station. <b>Ikaw na ang bahala</b>:<br>'
+            '1. Pumili ng schedule (asul na AM/PM)<br>2. Next → Next → SAVE APPOINTMENT → Save<br>'
+            '3. Payment (GCash / LandBank)<br>'
+            'Pagkatapos ng lahat, pindutin ang <b>TAPOS NA</b> para maitala ang Reference # '
+            'sa ERP at lumipat sa susunod na applicant.</div>'))
+        a = self.wait_for(page, lambda: False, f"manual{rec.row}", "Ikaw na: schedule → payment", html,
+                          [{"id": "done", "label": "TAPOS NA", "color": "#1a7f37"},
+                           {"id": "reject", "label": "HUWAG ITULOY", "color": "#C00000"},
+                           {"id": "stop", "label": "STOP lahat", "color": "#595959"}])
+        if a == "stop":
+            raise StopAll()
+        if a == "reject":
+            raise Rejected("Appointment")
+        self.finish_from_transactions(page, rec)
+
+    # ==================================================================
+    # PAYMENT CHECKPOINT: bubuksan ang "Select Payment Method", tapos ang TAO ang pipili at magbabayad
+    # ==================================================================
+    def payment_step(self, page, rec: Record, tx: dict):
+        info = (f'<div>Reference #: <b style="font-size:16px">{esc(tx["reference"])}</b><br>'
+                f'Appointment: {esc(tx["appointment"])}<br>Amount: <b>₱{esc(tx["amount"])}</b></div>')
+        stop_btn = {"id": "stop", "label": "STOP lahat", "color": "#595959"}
+        skip_btn = {"id": "skip", "label": "LAKTAWAN (bayaran mamaya)", "color": "#7F6000"}
+        self.log(rec, "Payment", "Checkpoint", tx["reference"])
+
+        # 1) Checkpoint: ang ENCODER ang pipili ng paraan ng bayad
+        html = (info + '<div style="background:#FFF2CC;padding:8px;border-radius:6px;margin:8px 0">'
+                '<b>CHECKPOINT: PAYMENT</b><br>Piliin ang paraan ng bayad. Ang program ang magki-click '
+                'hanggang lumabas ang <b>QR code</b>, tapos ikaw ang mag-i-scan gamit ang cellphone.</div>'
+                '<div style="color:#555;font-size:12px">Hindi nagbabayad ang program.</div>')
+        a = self.wait_for(page, lambda: False, f"paysel{rec.row}", "Payment — pumili ng paraan", html,
+                          [{"id": "gcash", "label": "GCASH", "color": "#0057E4"},
+                           {"id": "lbp", "label": "LANDBANK", "color": "#11998e"}, skip_btn, stop_btn])
+        if a == "stop":
+            raise StopAll()
+        if a == "skip":
+            self.book.write(rec, **{"Remarks / Error": "Hindi pa bayad (nilaktawan ang payment)"})
+            self.log(rec, "Payment", "Nilaktawan")
+            return
+
+        method = "GCash" if a == "gcash" else "LandBank"
+        qr_ok, note = self.open_payment_qr(page, a)
+        self.log(rec, "Payment", f"{method}: {'QR page' if qr_ok else 'hindi nakarating sa QR'}", note)
+
+        # 2) Hintayin ang encoder na mag-scan at magbayad
+        html = (info + '<div style="background:#E2EFDA;padding:8px;border-radius:6px;margin:8px 0">'
+                + ((f'<b>{esc(note)}</b>' if method == "LandBank" and "QRPh" in note else
+                    f'<b>{method} QR:</b> i-scan gamit ang cellphone at bayaran.') if qr_ok else
+                   f'<span style="color:#C00000"><b>Hindi kusang nabuksan ang {method} QR.</b></span> '
+                   f'{esc(note)}<br>Ituloy nang mano-mano sa site.')
+                + '<br>Pagkatapos magbayad, pindutin ang <b>TAPOS NA ANG BAYAD</b>.</div>')
+        a = self.wait_for(page, lambda: False, f"payqr{rec.row}", f"Payment — {method}", html,
+                          [{"id": "paid", "label": "TAPOS NA ANG BAYAD", "color": "#1a7f37"}, skip_btn, stop_btn])
+        if a == "stop":
+            raise StopAll()
+        if a == "paid":
+            status = self.refresh_payment_status(page, tx)
+            self.book.write(rec, **{"Payment Status": status or "PENDING",
+                                     "Remarks / Error": "" if status == "PAID" else
+                                     f"{method}: sinabing bayad na pero {status or 'hindi pa'} sa Transaction History"})
+            self.log(rec, "Payment", status or "?", method)
+        else:
+            self.book.write(rec, **{"Remarks / Error": f"Hindi pa bayad ({method}, nilaktawan)"})
+            self.log(rec, "Payment", "Nilaktawan", method)
+
+    def open_payment_qr(self, page, method_id: str) -> tuple[bool, str]:
+        """Click here to Pay → GCash/LandBank → Yes, proceed → redirect sa QR/payment page."""
+        try:
+            if "/viewTransaction" not in page.url:
+                page.goto(f"{BASE}/viewTransaction", wait_until="domcontentloaded")
+                time.sleep(1)
+            self.click_ok(page, timeout=1)
+            sel = "#payment-gcash" if method_id == "gcash" else "#payment-lbp"
+            if not page.locator(f"{sel}:visible").count():
+                self.click_visible(page, self.btn(page, r"click here to pay"), 8, "Click here to Pay")
+            self.click_visible(page, [page.locator(sel)], 8, "GCash" if method_id == "gcash" else "LandBank")
+            self.click_visible(page, [page.locator(".swal2-confirm"),
+                                      page.get_by_role("button", name=re.compile(r"yes,?\s*proceed", re.I))],
+                               8, "Yes, proceed")
+            end = time.time() + 45
+            while time.time() < end:
+                self.check_stop(page)
+                if "/viewTransaction" not in page.url:
+                    time.sleep(2)
+                    note = page.url.split("?")[0]
+                    if method_id == "lbp":
+                        note = self.prepare_landbank_qrph(page) or note
+                    return True, note
+                msg = self.page_errors(page)
+                try:
+                    msg = msg or page.evaluate("() => [...document.querySelectorAll('.alertify-notifier .ajs-message')]"
+                                               ".map(e => e.innerText).join(' | ')")
+                except Exception:
+                    pass
+                if msg and re.search(r"error|fail|already|paid|exist|inquir", msg, re.I):
+                    return False, msg[:200]
+                time.sleep(0.5)
+            return False, "Hindi nag-redirect sa payment page"
+        except StopAll:
+            raise
+        except Exception as e:
+            return False, str(e)[:200]
+
+    def prepare_landbank_qrph(self, page) -> str:
+        """Sa LandBank Link.BizPortal: piliin ang 'Payment via QRPh'. Ang CAPTCHA at
+        'Continue' ay gagawin ng encoder (hindi bina-bypass ng program ang CAPTCHA)."""
+        try:
+            page.wait_for_selector("#paymode", timeout=15000)
+            ok = page.evaluate("""() => {
+                const s = document.getElementById('paymode');
+                const o = [...s.options].find(o => /qrph/i.test(o.text));
+                if (!o) return false;
+                s.value = o.value;
+                s.dispatchEvent(new Event('change', {bubbles: true}));
+                return true; }""")
+            if ok:
+                return ("LandBank: napili na ang 'Payment via QRPh'. I-type ang CAPTCHA, pindutin ang "
+                        "Continue, tapos i-scan ang QR.")
+        except Exception as e:
+            print("[!] Hindi mapili ang QRPh sa LandBank:", e)
+        return ""
+
+    def refresh_payment_status(self, page, tx: dict) -> str:
+        try:
+            page.goto(f"{BASE}/viewTransaction", wait_until="domcontentloaded")
+            time.sleep(1.5)
+            self.click_ok(page, timeout=1)
+            for t in parse_transactions(page.inner_text("body")):
+                if t["reference"] == tx["reference"]:
+                    return t["status"]
+        except Exception as e:
+            print("[!] Hindi ma-check ang payment status:", e)
+        return ""
+
+    # ==================================================================
+    def error_panel(self, page, rec: Record, step: str, msg: str) -> str:
+        """Hindi isinasara ang browser kapag may error: ipinapakita ang error at ang encoder ang pipili."""
+        where = {"Account Created": "PROFILE", "Profile Saved": "APPOINTMENT"}.get(step, "LOGIN / REGISTER")
+        html = (f'<div>Row {rec.row} · {esc(rec.get("Email"))}</div>'
+                f'<div style="background:#FCE4D6;padding:8px;border-radius:6px;margin:6px 0;color:#C00000">'
+                f'<b>ERROR sa {where}:</b><br>{esc(msg)}</div>'
+                '<div style="font-size:12px;margin-bottom:6px">Hindi isinara ang browser. Pumili:<br>'
+                '• <b>Itama mismo sa site</b>, ituloy nang mano-mano hanggang matapos, tapos pindutin ang '
+                '<b>TAPOS NA</b> (kukunin ang Reference # at ilalagay sa ERP).<br>'
+                '• <b>SUBUKAN ULIT</b>: uulitin ng program ang hakbang na ito (hal. kapag mabagal lang ang site). '
+                'Tandaan: data galing ERP ulit ang ilalagay.<br>'
+                '• Kung mali ang data sa ERP: pindutin ang <b>SUSUNOD</b>, itama sa ERP, at i-Encode ulit.</div>')
+        a = self.wait_for(page, lambda: False, f"err{rec.row}", "May ERROR — hindi isinara", html,
+                          [{"id": "manual", "label": "TAPOS NA (mano-mano)", "color": "#1a7f37"},
+                           {"id": "retry", "label": "SUBUKAN ULIT", "color": "#2F5597"},
+                           {"id": "next", "label": "SUSUNOD NA APPLICANT", "color": "#7F6000"},
+                           {"id": "stop", "label": "STOP lahat", "color": "#595959"}])
+        if a == "stop":
+            raise StopAll()
+        return a
+
+    def finish_from_transactions(self, page, rec: Record, note: str = ""):
+        """Binabasa ang Transaction History at itinatala sa ERP ang Reference #."""
+        tx = None
+        try:
+            if "/viewTransaction" not in page.url:
+                page.goto(f"{BASE}/viewTransaction", wait_until="domcontentloaded")
+            self.click_ok(page, timeout=1)
+            txs = parse_transactions(page.inner_text("body"))
+            tx = txs[0] if txs else None
+        except Exception as e:
+            self.log(rec, "Transaction", "hindi mabasa", str(e))
+        vals = {"Encoder": self.encoder, "Approved At": datetime.now(PH_TZ).strftime("%Y-%m-%d %H:%M"),
+                "Remarks / Error": note}
+        if tx:
+            vals.update({"Status": "Appointment Saved", "Appointment Date": tx["appointment"],
+                         "Reference #": tx["reference"], "Amount To Pay": tx["amount"],
+                         "Payment Status": tx["status"] or "PENDING"})
+            self.log(rec, "Appointment", "OK", f"{tx['reference']} {tx['appointment']}")
+        else:
+            vals["Remarks / Error"] = (note + "; walang nabasang Reference # sa Transaction History").strip("; ")
+        self.book.write(rec, **vals)
+        return tx
+
+    def process(self, browser, rec: Record):
+        problems = validate(rec)
+        if problems:
+            self.book.write(rec, **{"Status": "Error", "Remarks / Error": "; ".join(problems)})
+            self.log(rec, "Validation", "Error", "; ".join(problems))
+            return
+        ctx = browser.new_context(viewport={"width": 1366, "height": 860})
+        page = ctx.new_page()
+        page.set_default_timeout(30000)
+        step = rec.status
+        t0 = time.time()
+        self._t_last = t0
+        try:
+          while True:  # inuulit kapag pinili ng encoder ang SUBUKAN ULIT
+            try:
+                if step in ("Pending", "Ready", ""):
+                    if self.is_registered(page, rec):
+                        # Registered na: walang bagong account; ia-update ang profile
+                        self.book.write(rec, **{"Status": "Account Created", "Encoder": self.encoder,
+                                                 "Remarks / Error": "Registered na sa pnpclearance.ph; in-update ang profile",
+                                                 "Approved At": datetime.now(PH_TZ).strftime("%Y-%m-%d %H:%M")})
+                        step = "Account Created"
+                    else:
+                        self.register(page, rec)
+                        step = "Account Created"
+                        self.login(page, rec)
+                elif "/signin" in page.url or page.url == "about:blank":
+                    self.login(page, rec)
+                if step == "Account Created":
+                    self.profile(page, rec)
+                    step = "Profile Saved"
+                if step == "Profile Saved":
+                    self.appointment(page, rec)
+                break
+            except Rejected as e:
+                vals = {"Remarks / Error": f"Ni-reject ng {self.encoder} sa {e} "
+                                           f"({datetime.now(PH_TZ):%m/%d %H:%M}). Itama sa ERP at i-approve ulit."}
+                if isinstance(self.book, ErpStore):
+                    vals["Status"] = "Error"  # para hindi kunin ulit hangga't hindi naaayos
+                self.book.write(rec, **vals)
+                self.log(rec, str(e), "Rejected")
+                break
+            except StopAll:
+                raise
+            except Exception as e:
+                shot = self.log_dir / f"error_row{rec.row}_{datetime.now(PH_TZ):%H%M%S}.png"
+                try:
+                    page.screenshot(path=str(shot), full_page=True)
+                except Exception:
+                    pass
+                msg = f"{type(e).__name__}: {e}"
+                erp_mode = isinstance(self.book, ErpStore)
+                self.book.write(rec, **{"Status": "Error" if (erp_mode or step in ("Pending", "Ready")) else step,
+                                         "Remarks / Error": f"[{step}] {msg}"[:500]})
+                self.log(rec, step, "Error", msg)
+                traceback.print_exc()
+                if self.auto and not self.keep_open_on_error:
+                    break
+                a = self.error_panel(page, rec, step, msg)
+                if a == "retry":
+                    self.log(rec, step, "Subukan ulit")
+                    if step in ("Pending", "Ready", ""):
+                        try:
+                            page.context.clear_cookies()
+                        except Exception:
+                            pass
+                        page.goto("about:blank")
+                    else:
+                        page.goto(f"{BASE}/signin", wait_until="domcontentloaded")
+                    continue
+                if a == "manual":
+                    self.finish_from_transactions(page, rec, note=f"Tinapos nang mano-mano ng {self.encoder} "
+                                                                  f"pagkatapos ng error sa {step}")
+                break
+        finally:
+            print(f"[row {rec.row}] Kabuuang oras: {time.time() - t0:.1f}s")
+            try:
+                ctx.close()
+            except Exception:
+                pass
+            if hasattr(self.book, "release"):
+                self.book.release(rec)
+
+
+def launch_browser(pw):
+    """Sa Mac, ang naka-install na Google Chrome ang uunahin (may Mac na hindi
+    suportado ng Chromium ng Playwright, hal. macOS 13). Sa Windows, Chromium muna."""
+    order = ["chrome", None, "msedge"] if sys.platform == "darwin" else [None, "chrome", "msedge"]
+    for channel in order:
+        try:
+            kw = {"headless": False, "slow_mo": SLOW_MO}
+            if channel:
+                kw["channel"] = channel
+            b = pw.chromium.launch(**kw)
+            print("Browser:", channel or "chromium (Playwright)")
+            return b
+        except Exception as e:
+            print(f"Hindi mabuksan ang {channel or 'chromium'}: {str(e).splitlines()[0]}")
+    return None
+
+
+def setup_config(here: Path) -> bool:
+    """Unang takbo: gagawa ng config.json para sa ERP mode (walang Excel)."""
+    import json
+    print("=" * 60)
+    print(" UNANG SETUP: kukunin ang mga applicant sa erp.primadz.com")
+    print("=" * 60)
+    try:
+        token = input("I-paste ang PNP_RUNNER_TOKEN (galing sa Hostinger / admin): ").strip()
+        if len(token) < 24:
+            print("[X] Mukhang mali ang token (dapat 24+ characters). Patakbuhin ulit ang run.bat.")
+            return False
+        b = input("Branch ng PC na ito? [1] San Pablo  [2] Cabuyao  [Enter] Lahat: ").strip()
+        branch = {"1": "SAN_PABLO", "2": "CABUYAO"}.get(b, "")
+        runner_id = input("Pangalan ng PC na ito (hal. SP-PC1): ").strip() or ""
+        encoder = ""
+        print("Tip: iwanang blangko ang ERP username kung nagpapalitan ang encoder; itatanong ito tuwing bubuksan.")
+        erp_username = input("ERP username ng gumagamit ng PC na ito (Enter = itanong tuwing takbo): ").strip()
+        pnp_password = ""
+        while not pnp_password:
+            pnp_password = input("Fixed password ng PNP accounts (itanong sa admin): ").strip()
+    except (EOFError, KeyboardInterrupt):
+        return False
+    cfg = {
+        "source": "erp",
+        "erp_url": "https://erp.primadz.com",
+        "runner_token": token,
+        "pnp_password": pnp_password,
+        "branch": branch,
+        "runner_id": runner_id,
+        "encoder_name": encoder,
+        "erp_username": erp_username,
+        "watch_seconds": 3,
+        "auto_confirm": True,
+        "payment_checkpoint": True,
+        "profile_checkpoint": True,
+        "schedule_checkpoint": True,
+        "keep_open_on_error": True,
+        "include_errors": False,
+    }
+    (here / "config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    print(f"[OK] Nagawa ang config.json sa {here}")
+    return True
+
+
+def main():
+    global USE_TK
+    here = Path(__file__).resolve().parent
+    xlsx_arg = len(sys.argv) > 1 and sys.argv[1].lower().endswith(".xlsx")
+    if not (here / "config.json").exists() and not xlsx_arg:
+        if not setup_config(here):
+            return
+    cfg = load_config(here)
+    if not cfg and (here / "config.json").exists() and not xlsx_arg:
+        print("[X] May mali sa config.json (tingnan ang mensahe sa itaas). Ayusin ito o burahin para i-setup ulit.")
+        return
+    # ERP ang default; Excel lang kapag "source": "excel" o may .xlsx na ibinigay
+    use_erp = str(cfg.get("source", "erp")).lower() != "excel" and not xlsx_arg
+    if len(sys.argv) > 1:
+        USE_TK = False  # terminal mode: walang dialog window
+
+    if use_erp:
+        missing = [k for k in ("erp_url", "runner_token", "pnp_password") if not cfg.get(k)]
+        if missing:
+            print("Kulang sa config.json:", ", ".join(missing))
+            return
+        store = ErpStore(cfg["erp_url"], cfg["runner_token"], cfg["pnp_password"],
+                         str(cfg.get("branch", "")).upper(), bool(cfg.get("include_errors")),
+                         runner_id=str(cfg.get("runner_id") or cfg.get("encoder_name") or ""))
+        log_dir = here / "logs"
+        print(f"Source: ERP ({cfg['erp_url']}) {('branch ' + store.branch) if store.branch else 'lahat ng branch'}")
+    else:
+        path = Path(sys.argv[1]).expanduser() if len(sys.argv) > 1 else choose_file()
+        if not path or not path.exists():
+            print("Walang napiling file.")
+            return
+        store = Workbook(path)
+        log_dir = path.parent / "logs"
+
+    if use_erp:
+        erp_user = str(cfg.get("erp_username") or "").strip()
+        if not erp_user:
+            try:
+                erp_user = input("ERP username ng naka-duty sa PC na ito (pareho ng login sa erp.primadz.com): ").strip()
+            except (EOFError, KeyboardInterrupt):
+                erp_user = ""
+        if not erp_user:
+            print("[X] Kailangan ang ERP username para ang Encode sa POS mo ay dito tumakbo.")
+            return
+        store.erp_user = erp_user
+        print(f"Naka-link sa ERP account: {erp_user}")
+    name = cfg.get("encoder_name") or (getattr(store, "erp_user", "") if use_erp else "") or ask_name()
+    if not name:
+        print("Kailangan ang pangalan ng encoder.")
+        return
+    watch = int(cfg.get("watch_seconds") or 0) if use_erp else 0
+
+    def fetch_queue():
+        return [r for r in store.records() if r.status in RESUMABLE]
+
+    try:
+        queue = fetch_queue()
+    except Exception as e:
+        print("Hindi makuha ang listahan:", e)
+        ask_retry(f"Hindi makuha ang listahan: {e}")
+        return
+    if hasattr(store, "heartbeat"):
+        store.heartbeat(name)
+    if getattr(store, "claim_supported", False):
+        print(f"Claim mode (maraming PC). Runner ID: {store.runner_id}")
+    print(f"{len(queue)} applicant ang ipoproseso{' (isa-isa, naka-lock)' if getattr(store, 'claim_supported', False) else ''}.")
+    if not queue and not watch:
+        ask_retry("Walang applicant na naghihintay (Pending / Account Created / Profile Saved).")
+        return
+
+    from playwright.sync_api import sync_playwright
+    auto = bool(cfg.get("auto_confirm", True))
+    if auto:
+        print("AUTO mode: walang checkpoint sa browser (naka-approve na sa ERP).")
+    global SLOW_MO
+    SLOW_MO = int(cfg.get("slow_mo") or 0)
+    pay_cp = bool(cfg.get("payment_checkpoint", True))
+    if pay_cp:
+        print("PAYMENT CHECKPOINT: titigil sa pagpili ng payment; ang tao ang magbabayad.")
+    prof_cp = bool(cfg.get("profile_checkpoint", True))
+    if prof_cp:
+        print("PROFILE CHECKPOINT: titigil bago mag-SAVE PROFILE para masuri ng encoder.")
+    sched_cp = bool(cfg.get("schedule_checkpoint", True))
+    if sched_cp:
+        print("SCHEDULE CHECKPOINT: ang encoder ang pipili ng schedule sa calendar.")
+    enc = Encoder(store, name, log_dir, auto_confirm=auto, payment_checkpoint=pay_cp,
+                  profile_checkpoint=prof_cp, schedule_checkpoint=sched_cp,
+                  keep_open_on_error=bool(cfg.get("keep_open_on_error", True)))
+    handled: set = set()  # mga na-proseso na sa session na ito (para hindi umikot sa error)
+    with sync_playwright() as pw:
+        browser = launch_browser(pw)
+        if browser is None:
+            ask_retry("Hindi mabuksan ang browser. I-install ang Google Chrome "
+                      "(https://www.google.com/chrome/) o patakbuhin ulit ang install.")
+            return
+        try:
+            claim_mode = bool(getattr(store, "claim_supported", False))
+            while True:
+                did_work = False
+                for rec in queue:
+                    key = rec.data.get("_erp_id") or rec.row
+                    if key in handled:
+                        if hasattr(store, "release"):
+                            store.release(rec)
+                        continue
+                    handled.add(key)
+                    enc.process(browser, rec)
+                    did_work = True
+                claim_mode = bool(getattr(store, "claim_supported", False))
+                if not (claim_mode and did_work):
+                    if not watch:
+                        break
+                    if not getattr(enc, "_waiting_msg", False):
+                        print(f"Naghihintay ng applicant mula sa POS (bawat {watch}s). Ctrl+C para huminto.")
+                        enc._waiting_msg = True
+                    if hasattr(store, "heartbeat"):
+                        store.heartbeat(name)
+                    time.sleep(watch)
+                else:
+                    enc._waiting_msg = False
+                try:
+                    queue = fetch_queue()
+                except Exception as e:
+                    print("Hindi makuha ang listahan (susubukan ulit):", e)
+                    queue = []
+        except (StopAll, KeyboardInterrupt) as e:
+            print("Itinigil:", e)
+        finally:
+            browser.close()
+    print("Tapos." + (" Na-update ang ERP." if use_erp else " Tingnan ang Excel at ang logs folder."))
+
+
+if __name__ == "__main__":
+    main()

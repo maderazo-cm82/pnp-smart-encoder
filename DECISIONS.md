@@ -1,0 +1,43 @@
+# Smart Encoder — STATUS, mga desisyon at mga susunod na gagawin
+
+> Kopya ito ng note na `STATUS-at-mga-desisyon.md` sa Claude project na "Smart encoder".
+> Ina-update ito sa dulo ng bawat session. Huling update: 2026-11-28
+
+## 1. Ano ito, sa madaling salita
+- **Smart encoder** (ang repo na ito; Python + Playwright): kinukuha ang applicant mula sa ERP (erp.primadz.com) at ine-encode sa pnpclearance.ph. Tumatakbo sa mga Windows PC (Cabuyao at San Pablo) at sa Mac para sa testing.
+- **ERP**: repo `maderazo-cm82/Primadz-blends`, branch `main`. Naka-ON ang auto-deploy sa Hostinger, kaya ang bawat push sa `main` ay **live agad**.
+- Binabago ang ERP sa **Google AI Studio** gamit ang mga prompt sa `prompts/`, o direktang push ni Claude kapag pinayagan.
+
+## 2. Mga patakaran (mga napagkasunduan na)
+- Password ng PNP account: fixed, at nasa `config.json` ng bawat PC lang (hindi sa repo). Itinatanong ito sa unang takbo. Email: galing sa ERP.
+- Mga default: Height 169, Weight 60, Fair, Senior High School Graduate, Others, Roman Catholic, Blood Type Unknown, FILIPINO, Purpose General.
+- Police Station: Cabuyao → Cabuyao PS; San Pablo → San Pablo City PS.
+- Huwag i-on ang 2FA. Pinipindot ng program ang "Remind Me Later".
+- Kapag registered na ang applicant, ina-update ang profile. Kapag may field na **hindi tugma** sa ERP, may checkpoint bago i-save.
+- **Pause sa schedule**: pinupunan ng program ang Purpose at Police Station, tapos ang ENCODER ang bahala mula sa schedule hanggang sa bayad. Pagkatapos, pipindutin niya ang **TAPOS NA**, at kukunin ng program ang Reference # at ilalagay sa ERP.
+- **Kapag may error**: hindi isinasara ang browser. May panel na may 4 na button: TAPOS NA (mano-mano), SUBUKAN ULIT, SUSUNOD NA APPLICANT, STOP.
+- Hindi kailanman nagbabayad ang program. Hindi rin nito sinasagutan ang CAPTCHA.
+- Ang Encode ay tumatakbo sa PC ng naka-login na ERP account (claim at lock).
+- Lihim ang runner token at ang password: hindi kailanman ilalagay sa repo o sa group chat.
+
+## 3. Mga kilalang problema
+- **LandBank (lbp-eservices.com)**: hinaharang ang browser ng program ("Error 15", security service). Hindi ito lulusutan. Sa LandBank, sa **sariling Chrome** magbayad (mag-login sa pnpclearance → Transaction History → Pay). Gumagana ang GCash sa browser ng program.
+- **AI Studio GitHub sync**: minsan "in sync" ang sabi pero walang na-push. I-check ang GitHub.
+- Babala lang ang `SESSION_SECRET is not set` sa logs ng ERP. Mas secure kung lalagyan ito sa hPanel.
+
+## 4. Mga naka-live na (ERP)
+- Ayos sa collation error sa result update (commit 242df00).
+- Qualifier dropdown ("JR." → "JR"), inalis ang Birth Cert Reg #, at checkbox na "Itago ang mga naka-default" (commit 7e250ee).
+
+## 5. HINIHINTAY
+- [ ] `prompts/PROMPT_AI_Studio_Required_Colors_FTJ_Checkbox.md`: pula/berde na outline ng field, FTJ checkbox na pumipili ng FTJ ₱100, at pag-alis ng 2 text. (Pinalitan nito ang `PROMPT_AI_Studio_FTJS_Checkbox.md`.)
+- [ ] I-check kung live na: Encode Runs Now, Mobile No Leading Zero.
+
+## 6. MGA IDEYA (hindi pa sinisimulan)
+- **QR sa San Pablo**: rekomendado ang "i-paste ang screenshot ng QR sa ERP". Mga tanong pa: laging San Pablo ba o depende sa branch ng customer? Lahat ba ng naka-login o encoder/cashier lang? Kailangan ba ng button na "BAYAD NA"?
+- **2 ERP + 2 automation sa iisang PC**: kaya, gamit ang magkaibang ERP account, `runner_id` at folder.
+- **"100% tama"** (Yugto 1→4):
+  1. Basahin ulit ang profile pagkatapos mag-save + tsek sa Reference #
+  2. Pa-confirm sa customer bago mag-Encode + mas mahigpit na tsek
+  3. Screenshot bilang patunay + report ng mali
+  4. Araw-araw na tsek sa site
