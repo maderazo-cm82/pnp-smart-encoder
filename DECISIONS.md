@@ -43,7 +43,9 @@
 - Bayad sa GCash: encoder ang bahala, gaya sa PNP.
 - Plano: pag-aralan ang site → itugma ang mga field sa ERP → ERP: transaction na NBI / NPC+NBI → Smart encoder: bahagi para sa NBI → subok.
 - **NBI branch:** San Pablo POS → NBI San Pablo (default). Cabuyao POS → dropdown sa ERP: Sta. Rosa District Office, Calamba (Llanas), V-Mall Sta. Rosa, o "Iba pa (wala sa 3)" → encoder ang pipili sa site.
-- Hinihintay: mga screenshot; default ba sa Cabuyao; isang Encode ba para sa NPC + NBI.
+- **Walang default sa Cabuyao:** ang encoder ang pipili ng NBI branch sa ERP (wala itong paunang napili).
+- **Isang Encode lang sa ERP para sa NPC + NBI**, na may dagdag na mga tanong para sa NBI na kailangang sagutan sa ERP.
+- Susunod: pag-aralan ang site nang sabay gamit ang browser (Claude desktop app o Claude in Chrome).
 
 ## 6. MGA IDEYA (hindi pa sinisimulan)
 - **QR sa San Pablo**: rekomendado ang "i-paste ang screenshot ng QR sa ERP". Mga tanong pa: laging San Pablo ba o depende sa branch ng customer? Lahat ba ng naka-login o encoder/cashier lang? Kailangan ba ng button na "BAYAD NA"?
