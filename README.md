@@ -4,7 +4,7 @@ Program na nag-e-encode ng PNP National Police Clearance applicant mula sa ERP (
 
 - **Para sa encoder / pag-install sa PC:** basahin ang [`README.txt`](README.txt) (Windows) o [`README-MAC.txt`](README-MAC.txt) (Mac).
 - **Mga desisyon at susunod na gagawin:** [`DECISIONS.md`](DECISIONS.md)
-- **Paano gumagana ang mga site:** [`docs/pnpclearance-flow.md`](docs/pnpclearance-flow.md), [`docs/erp-primadz-notes.md`](docs/erp-primadz-notes.md)
+- **Paano gumagana ang mga site:** [`docs/pnpclearance-flow.md`](docs/pnpclearance-flow.md), [`docs/nbi-flow.md`](docs/nbi-flow.md), [`docs/erp-primadz-notes.md`](docs/erp-primadz-notes.md)
 - **Mga prompt para sa Google AI Studio (pagbabago sa ERP):** [`prompts/`](prompts/)
 
 ## Laman ng repo

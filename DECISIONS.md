@@ -1,7 +1,7 @@
 # Smart Encoder — STATUS, mga desisyon at mga susunod na gagawin
 
 > Kopya ito ng note na `STATUS-at-mga-desisyon.md` sa Claude project na "Smart encoder".
-> Ina-update ito sa dulo ng bawat session. Huling update: 2026-11-28
+> Ina-update ito sa dulo ng bawat session. Huling update: 2026-11-28 (pag-aral ng NBI site)
 
 ## 1. Ano ito, sa madaling salita
 - **Smart encoder** (ang repo na ito; Python + Playwright): kinukuha ang applicant mula sa ERP (erp.primadz.com) at ine-encode sa pnpclearance.ph. Tumatakbo sa mga Windows PC (Cabuyao at San Pablo) at sa Mac para sa testing.
@@ -45,7 +45,15 @@
 - **NBI branch:** San Pablo POS → NBI San Pablo (default). Cabuyao POS → dropdown sa ERP: Sta. Rosa District Office, Calamba (Llanas), V-Mall Sta. Rosa, o "Iba pa (wala sa 3)" → encoder ang pipili sa site.
 - **Walang default sa Cabuyao:** ang encoder ang pipili ng NBI branch sa ERP (wala itong paunang napili).
 - **Isang Encode lang sa ERP para sa NPC + NBI**, na may dagdag na mga tanong para sa NBI na kailangang sagutan sa ERP.
-- Susunod: pag-aralan ang site nang sabay gamit ang browser (Claude desktop app o Claude in Chrome).
+- **Pinag-aralan ang site (2026-11-28):** tingnan ang [`docs/nbi-flow.md`](docs/nbi-flow.md). Nakita ang unang page at register form; ang profile, appointment at payment ay binasa sa JavaScript ng site (walang login, walang submit).
+  - Register: gender, civil status, birth date (3 dropdown), first/middle/last name (**ang JR/III ay isinasama sa First Name**), mobile `09XXXXXXXXX`, email, password, terms, reCAPTCHA (encoder).
+  - Daloy: SIGN UP → OTP sa cellphone (checkpoint) → activation link sa email (Mail API) → login → profile → Purpose/Branch/Schedule → bayad (encoder) → Reference # sa `/transactions`.
+  - Bagong field kumpara sa PNP (dapat itanong sa ERP): **Father Birth Place, Mother Birth Place, Birth Place, Civil Status, Occupation**; opsyonal ang Nickname/AKA/Identifying Marks.
+  - Education: walang "Senior High School Graduate" sa NBI → gagamitin ang `HIGH SCHOOL GRADUATE`.
+  - Fee: Multi-purpose (LOCAL) ₱130 + convenience fee ₱30. Minsan may "Handog ng Pangulo" rate na may 5 PM na cutoff ng bayad.
+  - Ang Data Privacy na "I AGREE" ay **encoder ang pipindot**, hindi ang program.
+- **Cloud environment "ERP automation":** idinagdag sa allowed hosts ang `clearance.nbi.gov.ph`, `alpha-ws.nbi-clearance.io`, `www.google.com`, `www.gstatic.com`, `cdnjs.cloudflare.com`.
+- Susunod: gumawa ng isang **totoong account kasama ang encoder** (sariling number ng customer o staff) para makita ang branch list, calendar, Type of ID at Reference #. Hihinto bago magbayad. Pagkatapos: idagdag sa ERP ang mga bagong tanong para sa NBI.
 
 ## 6. MGA IDEYA (hindi pa sinisimulan)
 - **QR sa San Pablo**: rekomendado ang "i-paste ang screenshot ng QR sa ERP". Mga tanong pa: laging San Pablo ba o depende sa branch ng customer? Lahat ba ng naka-login o encoder/cashier lang? Kailangan ba ng button na "BAYAD NA"?
