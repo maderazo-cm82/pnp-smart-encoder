@@ -30,6 +30,8 @@
 - Qualifier dropdown ("JR." → "JR"), inalis ang Birth Cert Reg #, at checkbox na "Itago ang mga naka-default" (commit 7e250ee).
 - Pula/berde na outline ng field, FTJ checkbox na pumipili ng FTJ/Regular, at inalis ang 2 text (commit 01ab664, na-review ni Claude 2026-11-28).
 
+- **CA, absence at payslip (commit c43cb23, 2026-11-28, direktang merge ni Claude):** ang file/approve/reject/delete ng CA at absence request ay ipinapadala na sa server (dati sa device lang nase-save). Nakikita na rin ng empleyado sa My Page ang sariling payslip line (hindi ang sahod ng iba). **Ang mga CA na na-file bago ito ay naiwan sa device ng nag-file; ipa-file ulit.** Babala: dapat kunin muna ng AI Studio ang pinakabagong code bago mag-push ulit, o mabubura ito.
+- **Finalized payroll na hindi lumalabas sa Finance/HR:** sa pagsubok, gumagana ang server (lumalabas sa ibang admin). Hinala: kulang ang permiso ng nag-finalize (kailangan ng Admin o FINANCE + MANAGE_PAYROLL); hindi nagpapakita ng error ang app kapag tinanggihan ng server (403), "FAILED" lang sa maliit na indicator. Hinihintay ang sagot: sinong account, may FAILED ba, may UNAUTHORIZED_SNAPSHOT_MUTATION_BLOCKED ba sa audit log.
 - **Bilis at layout (2026-11-28):** `pace_ms` 300 (mas mabagal, mas maingat na galaw); ERP sa kaliwa at automation sa kanan ng screen (`side_by_side`, `open_erp_window`).
 
 ## 5. HINIHINTAY
