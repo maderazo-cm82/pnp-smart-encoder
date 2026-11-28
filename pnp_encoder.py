@@ -548,6 +548,15 @@ PANEL_JS = r"""
   p.style.cssText = 'position:fixed;top:12px;right:12px;width:380px;max-height:92vh;overflow:auto;'
     + 'z-index:2147483647;background:#fff;border:3px solid #1F3864;border-radius:10px;'
     + 'box-shadow:0 6px 24px rgba(0,0,0,.35);font:14px Arial,sans-serif;color:#111;';
+  // Makitid na window (hal. kalahati ng screen): paliitin ang panel at maglaan ng
+  // espasyo sa kanan para HINDI matakpan ng panel ang mga button ng site.
+  if (window.innerWidth < 1400) {
+    p.style.width = '300px'; p.style.right = '6px'; p.style.top = '6px';
+    p.style.fontSize = '13px';
+    const de = document.documentElement;
+    de.style.setProperty('padding-right', '316px', 'important');
+    de.style.setProperty('box-sizing', 'border-box', 'important');
+  }
   const head = document.createElement('div');
   head.style.cssText = 'background:#1F3864;color:#fff;padding:10px 12px;font-weight:bold;font-size:15px;cursor:move';
   head.textContent = args.title;
@@ -1669,7 +1678,10 @@ class Encoder:
             self.book.write(rec, **{"Status": "Error", "Remarks / Error": "; ".join(problems)})
             self.log(rec, "Validation", "Error", "; ".join(problems))
             return
-        ctx = browser.new_context(viewport={"width": 1366, "height": 860})
+        if LAYOUT["side_by_side"]:
+            ctx = browser.new_context(no_viewport=True)  # sumusunod sa laki ng kalahating window
+        else:
+            ctx = browser.new_context(viewport={"width": 1366, "height": 860})
         page = ctx.new_page()
         page.set_default_timeout(30000)
         step = rec.status
@@ -1747,13 +1759,50 @@ class Encoder:
                 self.book.release(rec)
 
 
+LAYOUT = {"side_by_side": False}  # pinupunan sa main() mula sa config
+
+
+def screen_size() -> tuple[int, int]:
+    """Laki ng screen (logical pixels), bawas ang taskbar / menu bar. Fallback 1920x1080."""
+    try:
+        if sys.platform.startswith("win"):
+            import ctypes
+            u = ctypes.windll.user32
+            return int(u.GetSystemMetrics(0)), int(u.GetSystemMetrics(1)) - 48
+        if sys.platform == "darwin":
+            import subprocess
+            out = subprocess.run(["osascript", "-e",
+                                  'tell application "Finder" to get bounds of window of desktop'],
+                                 capture_output=True, text=True, timeout=5).stdout
+            nums = [int(x) for x in re.findall(r"-?\d+", out)]
+            if len(nums) == 4:
+                return nums[2] - nums[0], nums[3] - nums[1] - 30
+    except Exception:
+        pass
+    return 1920, 1032
+
+
+def half_window_args(side: str) -> list[str]:
+    """--window-position/--window-size para sa kaliwa o kanang kalahati ng screen."""
+    w, h = screen_size()
+    half = w // 2
+    x = 0 if side == "left" else half
+    return [f"--window-position={x},0", f"--window-size={half},{h}"]
+
+
+def _browser_channels():
+    return ["chrome", None, "msedge"] if sys.platform == "darwin" else [None, "chrome", "msedge"]
+
+
 def launch_browser(pw):
     """Sa Mac, ang naka-install na Google Chrome ang uunahin (may Mac na hindi
-    suportado ng Chromium ng Playwright, hal. macOS 13). Sa Windows, Chromium muna."""
-    order = ["chrome", None, "msedge"] if sys.platform == "darwin" else [None, "chrome", "msedge"]
-    for channel in order:
+    suportado ng Chromium ng Playwright, hal. macOS 13). Sa Windows, Chromium muna.
+    Kapag side_by_side: sa KANANG kalahati ng screen lalabas ang automation."""
+    for channel in _browser_channels():
         try:
             kw = {"headless": False, "slow_mo": SLOW_MO}
+            if LAYOUT["side_by_side"]:
+                kw["args"] = half_window_args("right")
             if channel:
                 kw["channel"] = channel
             b = pw.chromium.launch(**kw)
@@ -1761,6 +1810,30 @@ def launch_browser(pw):
             return b
         except Exception as e:
             print(f"Hindi mabuksan ang {channel or 'chromium'}: {str(e).splitlines()[0]}")
+    return None
+
+
+def open_erp_window(pw, here: Path, erp_url: str):
+    """Binubuksan ang ERP sa KALIWANG kalahati ng screen, sa sariling profile para
+    matandaan ang login (folder erp-profile/, hindi isinasama sa GitHub)."""
+    for channel in _browser_channels():
+        try:
+            kw = {"headless": False, "no_viewport": True, "args": half_window_args("left")}
+            if channel:
+                kw["channel"] = channel
+            ctx = pw.chromium.launch_persistent_context(str(here / "erp-profile"), **kw)
+            # Huwag hayaang kusang i-dismiss ng Playwright ang confirm/prompt ng ERP:
+            # ang tao ang sasagot sa mga iyon.
+            keep = lambda d: None
+            for pg in ctx.pages:
+                pg.on("dialog", keep)
+            ctx.on("page", lambda pg: pg.on("dialog", keep))
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page.goto(erp_url, wait_until="domcontentloaded")
+            print("ERP window: bukas sa kaliwa ng screen")
+            return ctx
+        except Exception as e:
+            print(f"Hindi mabuksan ang ERP window ({channel or 'chromium'}): {str(e).splitlines()[0]}")
     return None
 
 
@@ -1801,6 +1874,9 @@ def setup_config(here: Path) -> bool:
         "profile_checkpoint": True,
         "schedule_checkpoint": True,
         "keep_open_on_error": True,
+        "pace_ms": 300,
+        "side_by_side": True,
+        "open_erp_window": True,
         "include_errors": False,
     }
     (here / "config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
@@ -1884,6 +1960,12 @@ def main():
         print("AUTO mode: walang checkpoint sa browser (naka-approve na sa ERP).")
     global SLOW_MO
     SLOW_MO = int(cfg.get("slow_mo") or 0)
+    # Mas mabagal at mas maingat na galaw (default ON). 0 = pinakamabilis.
+    pace = int(cfg.get("pace_ms", 300) or 0)
+    SLOW_MO = max(SLOW_MO, pace)
+    if SLOW_MO:
+        print(f"BILIS: {SLOW_MO} ms sa pagitan ng bawat galaw (config: \"pace_ms\")")
+    LAYOUT["side_by_side"] = bool(cfg.get("side_by_side", True))
     pay_cp = bool(cfg.get("payment_checkpoint", True))
     if pay_cp:
         print("PAYMENT CHECKPOINT: titigil sa pagpili ng payment; ang tao ang magbabayad.")
@@ -1898,6 +1980,9 @@ def main():
                   keep_open_on_error=bool(cfg.get("keep_open_on_error", True)))
     handled: set = set()  # mga na-proseso na sa session na ito (para hindi umikot sa error)
     with sync_playwright() as pw:
+        erp_ctx = None
+        if LAYOUT["side_by_side"] and cfg.get("open_erp_window", True) and cfg.get("erp_url"):
+            erp_ctx = open_erp_window(pw, here, cfg["erp_url"])
         browser = launch_browser(pw)
         if browser is None:
             ask_retry("Hindi mabuksan ang browser. I-install ang Google Chrome "

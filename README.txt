@@ -198,3 +198,17 @@ BAGO: MAS MABILIS NA LOGIN + PAUSE SA SCHEDULE
      ERP at i-Encode ulit.
    - STOP lahat.
    Para bumalik sa dating awtomatikong pagsara: "keep_open_on_error": false
+
+5) MAS MABAGAL AT MAS MAINGAT NA GALAW + ERP AT AUTOMATION MAGKATABI
+   - Bilis: 300 ms ang pagitan ng bawat galaw ng program (dati 0), para
+     makita ng encoder ang bawat click at hindi magmadali ang site.
+     Baguhin sa config.json:  "pace_ms": 300   (mas mataas = mas mabagal;
+     0 = pinakamabilis)
+   - Magkatabi ang mga window: ERP sa KALIWANG kalahati ng screen,
+     automation (pnpclearance) sa KANAN. Unang beses: mag-login sa ERP
+     window; tatandaan na ito (folder "erp-profile").
+     Kapag makitid ang window, kusang lumiliit ang panel at may espasyo
+     sa kanan para hindi matakpan ang mga button ng site.
+   - Para bumalik sa dati:  "side_by_side": false
+     Para huwag buksan ang ERP window (sariling Chrome ang gamit):
+       "open_erp_window": false

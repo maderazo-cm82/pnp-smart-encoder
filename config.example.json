@@ -14,5 +14,8 @@
   "erp_username": "",
   "slow_mo": 0,
   "schedule_checkpoint": true,
-  "keep_open_on_error": true
+  "keep_open_on_error": true,
+  "pace_ms": 300,
+  "side_by_side": true,
+  "open_erp_window": true
 }
