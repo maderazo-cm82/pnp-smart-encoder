@@ -35,6 +35,15 @@
 ## 5. HINIHINTAY
 - [ ] I-check kung live na: Encode Runs Now, Mobile No Leading Zero.
 
+## NBI CLEARANCE AUTOMATION (bagong project, sinimulan 2026-11-28)
+- **Site:** clearance.nbi.gov.ph (JavaScript app; pag-aaralan gamit ang screenshot). FTJ: firsttimejobseekers.nbi.gov.ph.
+- Halos lahat ng customer ay bagong registration.
+- Email: may sariling address ang bawat customer sa @primadz.com, at lahat ay pumapasok sa iisang inbox (all.mail@primadz.com, Hostinger). Babasahin ng program ang activation email gamit ang **Hostinger Mail API token** (nasa config.json lang), hindi ang password.
+- OTP sa cellphone: checkpoint; ang encoder ang maglalagay ng OTP mula sa customer (sariling number ng customer).
+- Bayad sa GCash: encoder ang bahala, gaya sa PNP.
+- Plano: pag-aralan ang site → itugma ang mga field sa ERP → ERP: transaction na NBI / NPC+NBI → Smart encoder: bahagi para sa NBI → subok.
+- Hinihintay: mga screenshot; NBI branch para sa Cabuyao at San Pablo; isang Encode ba para sa NPC + NBI.
+
 ## 6. MGA IDEYA (hindi pa sinisimulan)
 - **QR sa San Pablo**: rekomendado ang "i-paste ang screenshot ng QR sa ERP". Mga tanong pa: laging San Pablo ba o depende sa branch ng customer? Lahat ba ng naka-login o encoder/cashier lang? Kailangan ba ng button na "BAYAD NA"?
 - **2 ERP + 2 automation sa iisang PC**: kaya, gamit ang magkaibang ERP account, `runner_id` at folder.
