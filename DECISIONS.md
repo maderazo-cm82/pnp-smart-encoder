@@ -28,9 +28,9 @@
 ## 4. Mga naka-live na (ERP)
 - Ayos sa collation error sa result update (commit 242df00).
 - Qualifier dropdown ("JR." → "JR"), inalis ang Birth Cert Reg #, at checkbox na "Itago ang mga naka-default" (commit 7e250ee).
+- Pula/berde na outline ng field, FTJ checkbox na pumipili ng FTJ/Regular, at inalis ang 2 text (commit 01ab664, na-review ni Claude 2026-11-28).
 
 ## 5. HINIHINTAY
-- [ ] `prompts/PROMPT_AI_Studio_Required_Colors_FTJ_Checkbox.md`: pula/berde na outline ng field, FTJ checkbox na pumipili ng FTJ ₱100, at pag-alis ng 2 text. (Pinalitan nito ang `PROMPT_AI_Studio_FTJS_Checkbox.md`.)
 - [ ] I-check kung live na: Encode Runs Now, Mobile No Leading Zero.
 
 ## 6. MGA IDEYA (hindi pa sinisimulan)
