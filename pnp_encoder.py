@@ -1996,7 +1996,7 @@ def setup_config(here: Path) -> bool:
 KEEP_ON_UPDATE = {"config.json"}
 # Ang launcher na nagpapatakbo ngayon ng program: binabasa ng Windows cmd ang .bat habang tumatakbo,
 # kaya hindi ito pinapalitan habang bukas; ise-save bilang <pangalan>.new kapag may pagbabago.
-RUNNING_LAUNCHERS = {"run.bat", "run.command"}
+RUNNING_LAUNCHERS = {"run.bat", "run.command", "run-primeone.bat", "run-primeone.command"}
 
 
 def apply_update(here: Path, data: dict) -> bool:
@@ -2027,7 +2027,7 @@ def apply_update(here: Path, data: dict) -> bool:
             rel = n[len(root):]
             if not n.startswith(root) or not rel or n.endswith("/"):
                 continue
-            if rel in KEEP_ON_UPDATE or rel.startswith(("logs/", "erp-profile/")) or ".." in rel.split("/"):
+            if rel in KEEP_ON_UPDATE or rel.startswith(("logs/", "erp-profile/", "primeone-profile/")) or ".." in rel.split("/"):
                 continue
             files[rel] = z.read(n)
     (here / "pnp_encoder.prev.py").write_bytes((here / "pnp_encoder.py").read_bytes())
@@ -2046,7 +2046,7 @@ def apply_update(here: Path, data: dict) -> bool:
     return True
 
 
-def self_update(cfg: dict, here: Path):
+def self_update(cfg: dict, here: Path, entry: str = "pnp_encoder.py"):
     """Sa pagbukas: kung may bagong bersyon sa ERP, i-download, palitan ang package at buksan ulit.
     Hindi kailanman pinipigilan ang encode: kapag may problema, tuloy sa kasalukuyang bersyon."""
     import subprocess
@@ -2063,7 +2063,7 @@ def self_update(cfg: dict, here: Path):
         return
     print(f"[UPDATE] Na-update sa bersyon {data.get('version')}: {data.get('notes') or ''}")
     print("[UPDATE] Binubuksan ulit ang program...")
-    sys.exit(subprocess.call([sys.executable, str(here / "pnp_encoder.py")] + sys.argv[1:]))
+    sys.exit(subprocess.call([sys.executable, str(here / entry)] + sys.argv[1:]))
 
 
 def main():

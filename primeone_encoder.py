@@ -1,0 +1,471 @@
+"""
+PrimeOne TPL Smart Encoder (primeone.com.ph)
+============================================
+Kinukuha sa ERP (TPL POS and Database > Encode) ang TPL na naka-pila, isa-isa, at pinupunan ang
+Renewal / New Registration form ng PrimeOne.
+
+HINDI kailanman pinipindot ng program ang Submit: may bayad ito sa wallet. Ang encoder ang
+susuri at pipindot ng Submit, tapos TAPOS NA sa asul na panel. Babasahin ng program ang AUTH CODE
+sa listahan ng Issuance at ibabalik sa ERP (para sa print ng COC).
+
+Takbo:  run-primeone.bat (Windows) o run-primeone.command (Mac)
+"""
+from __future__ import annotations
+
+import getpass
+import json
+import re
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+from pnp_encoder import PANEL_JS, VERSION, esc, http_json, load_config, self_update
+
+SITE = "https://primeone.com.ph"
+POLL_SECONDS = 4
+AUTH_CODE_WAIT_SECONDS = 180
+
+
+class StopAll(Exception):
+    pass
+
+
+# ---------------------------------------------------------------------------
+# Data: ERP item -> mga field ng PrimeOne (walang browser, may test)
+# ---------------------------------------------------------------------------
+def ymd_to_mdy(ymd: str) -> str:
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", ymd or "")
+    return f"{m.group(2)}/{m.group(3)}/{m.group(1)}" if m else ""
+
+
+def branch_code(text: str) -> str:
+    """'0420 - Cabuyao DO' -> '0420' (ang code ang hinahanap sa PrimeOne)."""
+    m = re.match(r"^\s*(\d{3,4})\b", text or "")
+    return m.group(1) if m else (text or "").strip()
+
+
+# (label sa PrimeOne, uri, value) ; uri: text | select | search | date
+def plan_fields(item: dict) -> list[tuple[str, str, str]]:
+    d = item.get("primeOne") or {}
+    renewal = (d.get("transactionType") or "RENEWAL") != "NEW"
+    contact = str(item.get("contactNumber") or "").strip()
+    if contact.upper() == "N/A":
+        contact = ""
+    f: list[tuple[str, str, str]] = []
+    if renewal:
+        f += [("Plate #", "search", (d.get("plateNo") or "").upper()),
+              ("MV File #", "search", d.get("mvFileNo") or "")]
+    else:
+        f += [("Coverage", "select", f"{d.get('coverageYears') or 1} Year" + ("s" if d.get("coverageYears") == 3 else ""))]
+    f += [
+        ("Authentication Type", "select", "Digital" if d.get("authenticationType") == "DIGITAL" else "Manual"),
+        ("Vehicle OR Trailer", "select", "Trailer" if d.get("vehicleOrTrailer") == "TRAILER" else "Vehicle"),
+        ("Vehicle Type", "select", d.get("vehicleType") or ""),
+        ("LTO MV Type", "select", d.get("ltoMvType") or ""),
+        ("Inception Date", "date", d.get("inceptionDate") or ""),
+        ("COC #", "search", d.get("cocNo") or ""),
+        ("Policy #", "text", d.get("policyNo") or ""),
+        ("OR #", "text", d.get("orNo") or ""),
+        ("LTO Branch", "select", branch_code(d.get("ltoBranch") or "")),
+        ("Motor/Engine #", "text", (d.get("engineNo") or "").upper()),
+        ("Serial/Chassis #", "text", (d.get("chassisNo") or "").upper()),
+        ("Make", "select", d.get("make") or ""),
+        ("Model/Series", "select", d.get("model") or ""),
+        ("Vehicle Year", "text", d.get("yearModel") or ""),
+        ("Unladen Weight", "text", d.get("unladenWeightKg") or ""),
+        ("Body Type", "select", d.get("bodyType") or ""),
+        ("Authorized Capacity", "text", d.get("authorizedCapacity") or ""),
+        ("Color", "text", d.get("color") or ""),
+        ("Assured Name", "text", (item.get("customerName") or "").upper()),
+        ("Contact", "text", contact),
+        ("Email", "text", d.get("email") or ""),
+        ("Address", "text", (d.get("address") or "").upper()),
+        ("TIN", "text", d.get("tin") or ""),
+    ]
+    return [x for x in f if x[2]]
+
+
+def summary_html(item: dict) -> str:
+    rows = "".join(
+        f"<tr><td style='color:#555;padding:1px 6px 1px 0'>{esc(lbl)}</td><td><b>{esc(val)}</b></td></tr>"
+        for lbl, _, val in plan_fields(item))
+    return f"<table style='font-size:12px'>{rows}</table>"
+
+
+def find_issuance_row(rows: list[dict], coc_no: str) -> dict | None:
+    """Hinahanap sa listahan ng Issuance ang row na may COC # na ito (pinakabago)."""
+    want = re.sub(r"\D", "", coc_no or "")
+    for r in rows:
+        if want and re.sub(r"\D", "", r.get("coc", "")) == want:
+            return r
+    return None
+
+
+# ---------------------------------------------------------------------------
+# ERP
+# ---------------------------------------------------------------------------
+class TplQueue:
+    def __init__(self, base: str, token: str, runner_id: str):
+        self.base = base.rstrip("/")
+        self.token = token
+        self.runner_id = runner_id
+
+    def claim(self) -> tuple[dict | None, dict | None]:
+        r = http_json("POST", f"{self.base}/api/tpl-runner/claim", self.token, {"runnerId": self.runner_id})
+        return r.get("item"), r.get("busy")
+
+    def result(self, item_id: str, status: str, remarks: str = "", **found):
+        body = {"id": item_id, "runnerId": self.runner_id, "status": status, "remarks": remarks}
+        body.update({k: v for k, v in found.items() if v})
+        return http_json("POST", f"{self.base}/api/tpl-runner/result", self.token, body)
+
+
+# ---------------------------------------------------------------------------
+# Browser
+# ---------------------------------------------------------------------------
+# Hinahanap ang field sa form ayon sa label (hindi alam ang id ng bawat field, at nagbabago ito).
+FIELD_BY_LABEL_JS = r"""
+([label]) => {
+  const n = s => (s || '').replace(/[*:]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const want = n(label);
+  const root = [...document.querySelectorAll('[role="dialog"]')].filter(d => d.offsetParent !== null).pop() || document;
+  const labels = [...root.querySelectorAll('label')];
+  const lab = labels.find(l => n(l.innerText) === want) || labels.find(l => n(l.innerText).startsWith(want))
+    || labels.find(l => n(l.innerText).includes(want));
+  if (!lab) return null;
+  let box = lab.parentElement, input = null;
+  for (let i = 0; i < 4 && box && !input; i++, box = box.parentElement) {
+    input = (lab.htmlFor && root.querySelector('#' + CSS.escape(lab.htmlFor)))
+      || [...box.querySelectorAll('input:not([type=hidden]),select,textarea')].find(e => e.offsetParent !== null);
+  }
+  if (!input) return null;
+  const tag = 'pnp-' + Math.random().toString(36).slice(2, 8);
+  input.setAttribute('data-p1', tag);
+  return {sel: '[data-p1="' + tag + '"]', tag: input.tagName, type: input.type,
+          combo: !!input.closest('[class*="-container"]') || input.getAttribute('role') === 'combobox',
+          disabled: input.disabled, value: input.value};
+}
+"""
+
+
+class PrimeOne:
+    def __init__(self, page, log):
+        self.page = page
+        self.log = log
+
+    # ---- panel ----
+    def panel(self, key, title, html, buttons):
+        try:
+            self.page.evaluate(PANEL_JS, {"key": key, "title": title, "html": html, "buttons": buttons})
+        except Exception:
+            pass
+
+    def wait_action(self, key, title, html, buttons, done=None):
+        while True:
+            if self.page.is_closed():
+                raise StopAll("Isinara ang browser")
+            self.panel(key, title, html, buttons)
+            try:
+                a = self.page.evaluate("() => { const a = window.__pnpAction || null; window.__pnpAction = null; return a; }")
+            except Exception:
+                a = None
+            if a == "stop":
+                raise StopAll("Pinindot ang STOP")
+            if a:
+                return a
+            try:
+                if done and done():
+                    return "done"
+            except Exception:
+                pass
+            time.sleep(0.5)
+
+    # ---- login ----
+    def logged_in(self) -> bool:
+        return "/login" not in self.page.url
+
+    def ensure_login(self, username: str, password: str):
+        p = self.page
+        if "primeone.com.ph" not in p.url:
+            p.goto(f"{SITE}/issuance", wait_until="domcontentloaded")
+            p.wait_for_timeout(2500)
+        if self.logged_in():
+            return
+        try:
+            if username and not p.input_value("#login-username"):
+                p.fill("#login-username", username)
+            if password and not p.input_value("#password"):
+                p.fill("#password", password)
+        except Exception:
+            pass
+        self.wait_action(
+            "login", "PrimeOne: mag-login",
+            "Nailagay na ang username at password.<br><b>Sagutin ang reCAPTCHA</b> (I'm not a robot) at pindutin ang "
+            "<b>Login</b>. Hinihintay ng program na makapasok ka.",
+            [{"id": "stop", "label": "STOP", "color": "#595959"}],
+            done=self.logged_in)
+        p.wait_for_timeout(2000)
+
+    # ---- form ----
+    def open_form(self, renewal: bool):
+        p = self.page
+        if not p.url.rstrip("/").endswith("/issuance"):
+            p.goto(f"{SITE}/issuance", wait_until="domcontentloaded")
+        name = "Renewal" if renewal else "New Registration"
+        p.get_by_role("button", name=name, exact=True).click(timeout=30000)
+        p.locator('[role="dialog"]:visible').last.wait_for(timeout=15000)
+        p.wait_for_timeout(1200)
+
+    def field(self, label):
+        return self.page.evaluate(FIELD_BY_LABEL_JS, [label])
+
+    def pick_option(self, value: str, timeout_s: float = 8) -> bool:
+        """Pinipili ang option na tugma sa value sa bukas na dropdown (react-select)."""
+        p = self.page
+        want = value.strip().lower()
+        end = time.time() + timeout_s
+        while time.time() < end:
+            opts = p.locator('[class*="-option"]:visible')
+            texts = [t.strip() for t in opts.all_inner_texts()]
+            exact = [i for i, t in enumerate(texts) if t.lower() == want]
+            starts = [i for i, t in enumerate(texts) if t.lower().startswith(want)]
+            create = [i for i, t in enumerate(texts) if t.lower().startswith("create") and want in t.lower()]
+            idx = (exact or starts or create or [None])[0]
+            if idx is not None:
+                opts.nth(idx).click()
+                return True
+            p.wait_for_timeout(400)
+        return False
+
+    def set_field(self, label: str, kind: str, value: str) -> str:
+        """Ibinabalik ang '' kapag ok, o ang dahilan kapag hindi napunan."""
+        p = self.page
+        info = self.field(label)
+        if not info:
+            return f"walang field na '{label}'"
+        if info.get("disabled"):
+            return f"naka-disable ang '{label}'"
+        sel = info["sel"]
+        if info["tag"] == "SELECT":
+            ok = p.evaluate(r"""([sel, text]) => {
+                const n = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                const el = document.querySelector(sel);
+                const o = [...el.options].find(o => n(o.text) === n(text)) || [...el.options].find(o => n(o.text).startsWith(n(text)));
+                if (!o) return false;
+                el.value = o.value; el.dispatchEvent(new Event('change', {bubbles: true})); return true; }""", [sel, value])
+            return "" if ok else f"walang '{value}' sa {label}"
+        if info.get("combo") or kind in ("select", "search"):
+            p.click(sel)
+            p.fill(sel, value)
+            return "" if self.pick_option(value) else f"walang '{value}' sa {label} (piliin nang mano-mano)"
+        if info.get("type") == "date" or kind == "date":
+            if info.get("type") == "date":
+                p.fill(sel, value)
+            else:
+                p.fill(sel, ymd_to_mdy(value))
+                p.keyboard.press("Escape")
+            return ""
+        p.fill(sel, value)
+        return ""
+
+    def fill_form(self, item: dict) -> list[str]:
+        problems = []
+        for label, kind, value in plan_fields(item):
+            try:
+                why = self.set_field(label, kind, value)
+            except Exception as e:
+                why = f"{label}: {str(e).splitlines()[0][:120]}"
+            if why:
+                problems.append(why)
+            self.page.wait_for_timeout(250)
+        return problems
+
+    def dialog_open(self) -> bool:
+        return self.page.locator('[role="dialog"]:visible').count() > 0
+
+    def form_errors(self) -> str:
+        try:
+            txt = self.page.locator('[role="dialog"]:visible .text-danger, [role="alert"], .Toastify__toast').all_inner_texts()
+            return " | ".join(t.strip() for t in txt if t.strip())[:400]
+        except Exception:
+            return ""
+
+    # ---- result ----
+    def read_issuance_rows(self) -> list[dict]:
+        return self.page.evaluate(r"""() => {
+          const t = [...document.querySelectorAll('table')].find(t => /COC/i.test(t.innerText) && /AUTH/i.test(t.innerText));
+          if (!t) return [];
+          const heads = [...t.querySelectorAll('thead th')].map(h => h.innerText.trim().toUpperCase());
+          const col = k => heads.findIndex(h => h.includes(k));
+          const ci = {coc: col('COC'), code: col('AUTH CODE'), status: col('STATUS'), type: col('TRAN')};
+          return [...t.querySelectorAll('tbody tr')].map(r => {
+            const c = [...r.querySelectorAll('td')].map(td => td.innerText.trim());
+            return {coc: c[ci.coc] || '', authCode: c[ci.code] || '', status: c[ci.status] || '', type: c[ci.type] || ''};
+          });
+        }""")
+
+    def wait_auth_code(self, coc_no: str) -> dict | None:
+        end = time.time() + AUTH_CODE_WAIT_SECONDS
+        row = None
+        while time.time() < end:
+            self.page.goto(f"{SITE}/issuance", wait_until="domcontentloaded")
+            self.page.wait_for_timeout(3000)
+            row = find_issuance_row(self.read_issuance_rows(), coc_no)
+            if row and row.get("authCode") and row["authCode"] not in ("-", "N/A"):
+                return row
+            self.panel("waitcode", "PrimeOne: hinihintay ang AUTH CODE",
+                       f"COC # <b>{esc(coc_no)}</b>: {esc((row or {}).get('status') or 'hinahanap sa listahan')}...",
+                       [{"id": "stop", "label": "STOP", "color": "#595959"}])
+            time.sleep(10)
+        return row
+
+
+def process(po: PrimeOne, q: TplQueue, item: dict):
+    d = item.get("primeOne") or {}
+    name = item.get("customerName", "")
+    coc_no = d.get("cocNo", "")
+    po.log(f"Ine-encode: {name} (COC {coc_no})")
+    po.open_form((d.get("transactionType") or "RENEWAL") != "NEW")
+    problems = po.fill_form(item)
+    warn = ("<div style='background:#FFF4CE;padding:6px;margin:6px 0;border-radius:6px'><b>Hindi napunan:</b><br>"
+            + "<br>".join(esc(x) for x in problems) + "</div>") if problems else ""
+    buttons = [
+        {"id": "submitted", "label": "TAPOS NA (na-Submit ko na)", "color": "#2E7D32"},
+        {"id": "requeue", "label": "IBALIK SA PILA", "color": "#1F3864"},
+        {"id": "error", "label": "MAY MALI (Error sa ERP)", "color": "#C00000"},
+        {"id": "stop", "label": "STOP", "color": "#595959"},
+    ]
+    html = (f"<b>{esc(name)}</b><br>{warn}"
+            "Suriin ang form. Kapag tama, <b>ikaw ang pipindot ng Submit</b> sa PrimeOne "
+            "(may bayad sa wallet). Pagkatapos, pindutin ang <b>TAPOS NA</b>.<hr>" + summary_html(item))
+    action = po.wait_action(f"form-{item['id']}", "PrimeOne TPL: suriin at i-Submit", html, buttons)
+    if action == "requeue":
+        q.result(item["id"], "QUEUED", "Ibinalik sa pila ng encoder")
+        return
+    if action == "error":
+        remarks = po.form_errors() or ("; ".join(problems) if problems else "Itinigil ng encoder")
+        q.result(item["id"], "ERROR", remarks)
+        po.log(f"ERROR: {remarks}")
+        return
+    row = po.wait_auth_code(coc_no)
+    if row and row.get("authCode"):
+        q.result(item["id"], "DONE", f"PrimeOne {row.get('status', '')}".strip(), cocNo=coc_no, authCode=row["authCode"])
+        po.log(f"TAPOS: {name} AUTH CODE {row['authCode']}")
+    else:
+        q.result(item["id"], "DONE",
+                 "Na-submit ayon sa encoder, pero wala pang AUTH CODE sa listahan; ilagay sa ERP Details kapag lumabas.",
+                 cocNo=coc_no)
+        po.log(f"TAPOS (walang AUTH CODE pa): {name}")
+
+
+def setup_primeone(here: Path, cfg: dict) -> dict:
+    changed = False
+    if not cfg.get("erp_url"):
+        cfg["erp_url"] = "https://erp.primadz.com"
+        changed = True
+    if not cfg.get("runner_token"):
+        cfg["runner_token"] = input("I-paste ang PNP_RUNNER_TOKEN (galing sa admin): ").strip()
+        changed = True
+    if not cfg.get("primeone_username"):
+        print("Ang username at password ng PrimeOne ay ise-save lang sa config.json ng PC na ito.")
+        cfg["primeone_username"] = input("PrimeOne username: ").strip()
+        changed = True
+    if not cfg.get("primeone_password"):
+        cfg["primeone_password"] = getpass.getpass("PrimeOne password (hindi lalabas habang nagta-type): ")
+        changed = True
+    if not cfg.get("primeone_runner_id"):
+        base = cfg.get("runner_id") or input("Pangalan ng PC na ito (hal. SP-PC1): ").strip() or "PC"
+        cfg["primeone_runner_id"] = f"{base}-TPL"
+        changed = True
+    if changed:
+        (here / "config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        print("[OK] Na-save sa config.json")
+    return cfg
+
+
+def launch(pw, here: Path):
+    for channel in (["chrome", None] if sys.platform == "darwin" else [None, "chrome", "msedge"]):
+        try:
+            kw = {"headless": False, "no_viewport": True}
+            if channel:
+                kw["channel"] = channel
+            ctx = pw.chromium.launch_persistent_context(str(here / "primeone-profile"), **kw)
+            ctx.on("page", lambda pg: pg.on("dialog", lambda d: None))
+            return ctx
+        except Exception as e:
+            print(f"Hindi mabuksan ang {channel or 'chromium'}: {str(e).splitlines()[0]}")
+    return None
+
+
+def main():
+    here = Path(__file__).resolve().parent
+    cfg = load_config(here)
+    print(f"PrimeOne TPL Smart Encoder bersyon {VERSION}")
+    self_update(cfg, here, entry="primeone_encoder.py")
+    try:
+        cfg = setup_primeone(here, cfg)
+    except (EOFError, KeyboardInterrupt):
+        return
+    q = TplQueue(cfg["erp_url"], cfg["runner_token"], cfg["primeone_runner_id"])
+    log_dir = here / "logs"
+    log_dir.mkdir(exist_ok=True)
+    log_file = log_dir / f"primeone_{datetime.now():%Y%m%d}.log"
+
+    def log(msg: str):
+        line = f"{datetime.now():%H:%M:%S} {msg}"
+        print(line)
+        with open(log_file, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        ctx = launch(pw, here)
+        if ctx is None:
+            print("[X] Hindi mabuksan ang browser. I-install ang Google Chrome.")
+            return
+        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        po = PrimeOne(page, log)
+        waiting = False
+        try:
+            while True:
+                po.ensure_login(cfg.get("primeone_username", ""), cfg.get("primeone_password", ""))
+                try:
+                    item, busy = q.claim()
+                except Exception as e:
+                    log(f"Hindi makuha ang pila sa ERP (susubukan ulit): {e}")
+                    time.sleep(POLL_SECONDS * 3)
+                    continue
+                if not item:
+                    msg = (f"May ine-encode sa ibang PC ({busy.get('runnerId')}: {busy.get('customerName')})."
+                           if busy else "Walang TPL sa pila. Pindutin ang Encode sa ERP (TPL POS and Database).")
+                    if not waiting:
+                        log(msg)
+                        waiting = True
+                    po.panel("idle", "PrimeOne TPL: naghihintay", esc(msg), [{"id": "stop", "label": "STOP", "color": "#595959"}])
+                    if po.page.evaluate("() => window.__pnpAction") == "stop":
+                        raise StopAll("STOP")
+                    time.sleep(POLL_SECONDS)
+                    continue
+                waiting = False
+                try:
+                    process(po, q, item)
+                except StopAll:
+                    q.result(item["id"], "QUEUED", "Itinigil ang program; ibinalik sa pila")
+                    raise
+                except Exception as e:
+                    msg = str(e).splitlines()[0][:300]
+                    log(f"ERROR: {msg}")
+                    try:
+                        page.screenshot(path=str(log_dir / f"primeone_error_{datetime.now():%H%M%S}.png"))
+                    except Exception:
+                        pass
+                    q.result(item["id"], "ERROR", msg)
+        except (StopAll, KeyboardInterrupt) as e:
+            print("Itinigil:", e)
+        finally:
+            ctx.close()
+
+
+if __name__ == "__main__":
+    main()
