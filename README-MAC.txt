@@ -28,6 +28,10 @@ ARAW-ARAW
 3. Sundin ang asul na panel. Sa schedule, ang encoder na ang pipili ng schedule at magbabayad,
    tapos pipindot ng TAPOS NA. Ilalagay ng program ang Reference # sa ERP.
 
+PRIMEONE TPL ENCODER
+I-double-click ang run-primeone.command. Pareho ang paliwanag sa README.txt (bahaging PRIMEONE).
+Hindi kailanman pipindot ng Submit ang program; ang encoder ang magsa-Submit (may bayad sa wallet).
+
 MGA UPDATE
 Awtomatiko: tuwing bubuksan ang run.command, kinukuha nito sa ERP ang bagong version (kung mayroon)
 at kusang bumubukas ulit. Hindi ginagalaw ang config.json at logs.

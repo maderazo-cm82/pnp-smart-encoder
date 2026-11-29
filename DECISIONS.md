@@ -110,3 +110,12 @@
   - Kapag naging **Tapos** habang bukas ang TPL page, kusang bubukas ang print window.
 - **Print:** OR, Policy, COC at COC bagong form, kapareho ng Excel (A4). May "Usog (mm)" kada PC.
 - **Hindi pa tapos:** ang PrimeOne module ng Smart Encoder (gagamit ng API sa itaas). Hindi kailanman magsa-submit nang kusa: ang encoder ang pipindot ng Submit dahil may bayad sa wallet.
+
+## PRIMEONE TPL ENCODER (2026-11-30, bersyon 2026.11.30.1)
+- Hiwalay na program sa parehong package: `primeone_encoder.py` (run-primeone.bat / run-primeone.command). Kasama sa auto-update.
+- Kinukuha ang TPL sa ERP (`/api/tpl-runner/claim`), isa-isa. Username/password ng PrimeOne: nasa `config.json` lang ng PC (`primeone_username`, `primeone_password`). Login: pinupunan ng program; reCAPTCHA at Login ay sa encoder. Profile ng browser: `primeone-profile/` (hindi isinasama sa update o GitHub).
+- Pinupunan ang form ayon sa **eksaktong label** ng PrimeOne (nasuri sa totoong form gamit ang pekeng data at Cancel). Plate # at MV File # ay "Create". Nilalaktawan ang field na itinatago ng PrimeOne (hal. Make/Model/Year/Body sa motor at tricycle na Renewal). Pagkatapos punan, ikinukumpara ang form sa ERP.
+- **HINDI pumipindot ng Submit** (may test). Ang encoder ang nagsa-Submit at pumipindot ng TAPOS NA.
+- Pagkatapos: hinihintay ang AUTH CODE sa listahan ng Issuance (hanggang 3 minuto) at ipinapasa sa ERP. Kapag may notice na **Error 604** (walang MV File No. sa LTO) o **603** (classification), pulang panel sa encoder at **Error** sa ERP na may paliwanag.
+- ERP: dropdown na ng PrimeOne ang Vehicle Type, LTO MV Type (depende sa Vehicle Type) at Body Type; ang contact number ay 11 digits na nagsisimula sa 09.
+- Hindi pa nasusubukan: ang pagpili ng totoong COC at ang Submit (gagawin sa unang totoong customer, kasama ang encoder).

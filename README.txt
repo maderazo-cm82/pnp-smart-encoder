@@ -80,6 +80,23 @@ Chrome. Sa Chrome: mag-login > Transaction History > Pay > LandBank > QR. Pagkab
 bumalik sa panel at pindutin ang TAPOS NA. Gumagana ang GCash sa browser ng program.
 
 
+PRIMEONE TPL ENCODER (run-primeone.bat)
+---------------------------------------
+Para sa TPL Insurance (primeone.com.ph). ISANG PC lang ang gagamit nito sa isang pagkakataon.
+1. I-double-click ang run-primeone.bat. Sa unang takbo, itatanong ang PrimeOne username at password
+   (ise-save lang sa config.json ng PC na ito) at ang pangalan ng PC.
+2. Ilalagay ng program ang username at password. Ang encoder ang sasagot ng reCAPTCHA at pipindot ng Login.
+3. Sa ERP: Printing and Insurance Services > TPL POS and Database > pindutin ang Encode ng client.
+4. Pupunuin ng program ang Renewal/New Registration form at ikukumpara sa ERP. Sa asul na panel:
+     TAPOS NA         pagkatapos IKAW ang pumindot ng Submit sa PrimeOne (may bayad sa wallet)
+     IBALIK SA PILA   hindi muna ie-encode
+     MAY MALI         lalabas na Error sa ERP; itama sa Details at i-Encode ulit
+   HINDI kailanman pipindot ng Submit ang program.
+5. Pagkatapos ng TAPOS NA, hinihintay ng program ang AUTH CODE at inilalagay sa ERP (para sa print ng COC).
+   Kapag may Error 604 (walang MV File No. sa LTO) o 603 (hindi tugma ang classification), lalabas ito
+   sa pulang panel at sa ERP bilang Error.
+
+
 MGA UPDATE (awtomatiko mula sa ERP)
 -----------------------------------
 Tuwing bubuksan ang program, tinitingnan nito sa ERP kung may bagong version. Kapag mayroon:
