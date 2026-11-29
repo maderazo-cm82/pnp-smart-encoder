@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.11.29"
+VERSION = "2026.11.29.2"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -1988,6 +1988,9 @@ def setup_config(here: Path) -> bool:
 
 # Mga file na hindi ginagalaw ng update (setting at log ng bawat PC)
 KEEP_ON_UPDATE = {"config.json"}
+# Ang launcher na nagpapatakbo ngayon ng program: binabasa ng Windows cmd ang .bat habang tumatakbo,
+# kaya hindi ito pinapalitan habang bukas; ise-save bilang <pangalan>.new kapag may pagbabago.
+RUNNING_LAUNCHERS = {"run.bat", "run.command"}
 
 
 def apply_update(here: Path, data: dict) -> bool:
@@ -2024,9 +2027,15 @@ def apply_update(here: Path, data: dict) -> bool:
     (here / "pnp_encoder.prev.py").write_bytes((here / "pnp_encoder.py").read_bytes())
     for rel, content in files.items():
         target = here / rel
+        if target.exists() and target.read_bytes() == content:
+            continue  # walang pagbabago: huwag galawin
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_name(target.name + ".new")
         tmp.write_bytes(content)
+        if rel in RUNNING_LAUNCHERS and target.exists():
+            print(f"[UPDATE] May bagong {rel}: naka-save bilang {tmp.name}. Isara ang program, burahin ang "
+                  f"{rel}, at palitan ang pangalan ng {tmp.name} ng {rel}.")
+            continue
         tmp.replace(target)
     return True
 

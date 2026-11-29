@@ -41,9 +41,16 @@ for data, why in bad_cases:
     assert (d / "pnp_encoder.py").read_text() == 'VERSION = "old"\n', f"nagalaw kahit mali ({why})"
     assert (d / "run.bat").read_text() == "old run"
 
+(d / "install.bat").write_text("same")
+same_mtime = (d / "install.bat").stat().st_mtime_ns
+ok = {"version": "2099.01.01", **make_zip({**good_files, "PNP-Encoder/install.bat": "same",
+                                           "PNP-Encoder/README.txt": "bago"})}
 assert pe.apply_update(d, ok) is True
 assert (d / "pnp_encoder.py").read_text().startswith('VERSION = "2099.01.01"')
-assert (d / "run.bat").read_text() == "new run"
+assert (d / "README.txt").read_text() == "bago", "bagong file: isinusulat"
+assert (d / "install.bat").stat().st_mtime_ns == same_mtime, "walang pagbabago: hindi ginagalaw"
+assert (d / "run.bat").read_text() == "old run", "tumatakbong launcher: hindi pinapalitan habang bukas"
+assert (d / "run.bat.new").read_text() == "new run", "bagong launcher: naka-save bilang .new"
 assert (d / "config.json").read_text() == '{"secret": 1}', "hindi dapat galawin ang config.json"
 assert not (d / "logs").exists(), "hindi dapat isama ang logs"
 assert (d / "pnp_encoder.prev.py").read_text() == 'VERSION = "old"\n'
