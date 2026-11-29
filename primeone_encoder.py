@@ -240,7 +240,7 @@ class PrimeOne:
         p = self.page
         info = self.field(label)
         if not info:
-            return f"walang field na '{label}'"
+            return ""  # wala ang field sa form ngayon (hal. itinatago ng PrimeOne ang Make/Model sa ilang uri): laktawan
         if info.get("disabled"):
             return f"naka-disable ang '{label}'"
         sel = info["sel"]
@@ -292,13 +292,13 @@ class PrimeOne:
             self.page.wait_for_timeout(250)
         return problems
 
-    def read_value(self, label: str) -> str:
+    def read_value(self, label: str) -> str | None:
         """Ang nakikitang laman ng field (pati ang napiling option ng select o react-select)."""
         return self.page.evaluate(r"""([label]) => {
           const n = s => (s || '').replace(/[*:]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
           const form = document.querySelector('[role="dialog"] form') || document;
           const lab = [...form.querySelectorAll('label')].find(l => n(l.innerText) === n(label));
-          if (!lab) return '';
+          if (!lab) return null;
           // <div><div class="mb-2"><label/></div> FIELD </div>: ang field ay nasa lolo ng label lang
           const box = lab.parentElement && lab.parentElement.parentElement;
           if (!box) return '';
@@ -315,7 +315,10 @@ class PrimeOne:
         """Ikinukumpara ang laman ng form sa ERP; ibinabalik ang mga hindi tugma."""
         bad = []
         for label, kind, value in plan_fields(item):
-            got = (self.read_value(label) or "").strip()
+            got = self.read_value(label)
+            if got is None:
+                continue  # wala ang field sa form: hindi kailangan
+            got = got.strip()
             want = value.strip()
             if kind == "date":
                 ok = got == want
