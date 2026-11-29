@@ -108,4 +108,14 @@ Ang **OR-Print D12, D14 at D16** lang ang binago (walang ginalaw sa layout, macr
 | 500 | 236.55 | 62.28 | 60.00 | 70.77 | 70.40 | 500 |
 | 600 | 292.88 | 77.10 | 72.00 | 87.62 | 70.40 | 600 |
 
-Hati ng ₱950 ang ginamit (sabi ng may-ari: sundin ang Excel). Sinubok sa LibreOffice: tama ang OR-Print at Policy-Print sa 300/350/500/600/950. Hindi pa inaayos ang Policy E7 (#REF!), COC NEW B14 at ang D1/E1.
+Hati ng ₱950 ang ginamit (sabi ng may-ari: sundin ang Excel). Sinubok sa LibreOffice: tama ang OR-Print at Policy-Print sa 300/350/500/600/950. 
+
+## TPL - PRIMADZ EDITED 4.xlsm (2026-11-29): para walang problema sa totoong gamit
+Sa ibabaw ng EDITED 3:
+- **Policy-Print E7** = MV File # (dating `#REF!`) at **B8** = Chassis # (dating MV File, kaya wala ang Chassis). Ngayon ay pareho na sa ayos ng COC-Print (row 13: Year, Make, Type, MV File; row 14: Plate, Chassis, Engine).
+- **Policy B8/C8**: "shrink to fit", para hindi magdikit ang mahabang Chassis at Engine.
+- **COC-PRINT NEW B14** = Chassis #.
+- **TPL Form C6 (Premium)**: dropdown na 300, 350, 500, 600, 650, 950, 1250, 1800; hindi tatanggap ng iba.
+- **D1/E1** binura (wala nang naiwang Modify).
+- Hindi mababago ang macro sa loob ng file nang ligtas mula rito, kaya hiwalay ito: `docs/tpl-excel/Module1-ayos.bas` (Reset: binubura ang D1/E1 at ibinabalik ang =TODAY(); Save: sine-save din ang Inception, Premium, Verification Code at Policy Type sa Record AH:AK, at hindi magse-save kapag walang pangalan o mali ang premium; Modify: ibinabalik ang lahat ng ito, pati ang orihinal na petsa).
+- Sa ERP, ganito na rin ang Policy print.
