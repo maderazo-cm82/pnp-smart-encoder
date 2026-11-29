@@ -1,7 +1,7 @@
 # Smart Encoder — STATUS, mga desisyon at mga susunod na gagawin
 
 > Kopya ito ng note na `STATUS-at-mga-desisyon.md` sa Claude project na "Smart encoder".
-> Ina-update ito sa dulo ng bawat session. Huling update: 2026-11-28 (pag-aral ng NBI site)
+> Ina-update ito sa dulo ng bawat session. Huling update: 2026-11-30 (TPL sa ERP at PrimeOne TPL encoder). Buod ng session: [`docs/session-log-2026-11-28-30.md`](docs/session-log-2026-11-28-30.md)
 
 ## 1. Ano ito, sa madaling salita
 - **Smart encoder** (ang repo na ito; Python + Playwright): kinukuha ang applicant mula sa ERP (erp.primadz.com) at ine-encode sa pnpclearance.ph. Tumatakbo sa mga Windows PC (Cabuyao at San Pablo) at sa Mac para sa testing.
@@ -52,7 +52,7 @@
 - **Finalized payroll na hindi lumalabas sa Finance/HR:** sa pagsubok, gumagana ang server (lumalabas sa ibang admin). Hinala: kulang ang permiso ng nag-finalize (kailangan ng Admin o FINANCE + MANAGE_PAYROLL); hindi nagpapakita ng error ang app kapag tinanggihan ng server (403), "FAILED" lang sa maliit na indicator. Hinihintay ang sagot: sinong account, may FAILED ba, may UNAUTHORIZED_SNAPSHOT_MUTATION_BLOCKED ba sa audit log.
 - **Bilis at layout (2026-11-28):** `pace_ms` 300 (mas mabagal, mas maingat na galaw); ERP sa kaliwa at automation sa kanan ng screen (`side_by_side`, `open_erp_window`).
 
-- **Auto-update ng smart encoder mula sa ERP (2026-11-29):** ERP → Operations → **Automation Updates** (version info, download para sa bagong PC, mga PC na online, instructions). **Ang package ay nasa ERP repo sa GitHub (`automation/pnp-encoder/`: dalawang ZIP, Windows at Mac, + release.json)**; ang bawat PC ay humihingi ng sariling platform. Kasalukuyang version: **2026.11.29.5** (live 2026-11-29; universal password ng office na nasa program; README para sa ERP lang). Ligtas sa Windows: hindi pinapalitan ang tumatakbong run.bat (nagiging run.bat.new); i-push sa `main` para maglabas ng bagong version, walang upload o login. Sa bawat pagbukas ng program, kinukuha ng PC ang bagong version gamit ang runner token, sinusuri (checksum, Python, VERSION), pinapalitan ang mga file maliban sa config.json at logs, at kusang bumubukas ulit. Backup: pnp_encoder.prev.py. Paggawa ng ZIP: `python3 tools/build_package.py`. **Isang beses na manual install** ng version 2026.11.29 sa bawat PC, dahil walang updater ang mga lumang version.
+- **Auto-update ng smart encoder mula sa ERP (2026-11-29):** ERP → Operations → **Automation Updates** (version info, download para sa bagong PC, mga PC na online, instructions). **Ang package ay nasa ERP repo sa GitHub (`automation/pnp-encoder/`: dalawang ZIP, Windows at Mac, + release.json)**; ang bawat PC ay humihingi ng sariling platform. Kasalukuyang version: **2026.11.30.1** (2026-11-30; may PrimeOne TPL encoder). Ligtas sa Windows: hindi pinapalitan ang tumatakbong run.bat (nagiging run.bat.new); i-push sa `main` para maglabas ng bagong version, walang upload o login. Sa bawat pagbukas ng program, kinukuha ng PC ang bagong version gamit ang runner token, sinusuri (checksum, Python, VERSION), pinapalitan ang mga file maliban sa config.json at logs, at kusang bumubukas ulit. Backup: pnp_encoder.prev.py. Paggawa ng ZIP: `python3 tools/build_package.py`. **Isang beses na manual install** ng version 2026.11.29 sa bawat PC, dahil walang updater ang mga lumang version.
 
 - **POS at PNP (ERP commits b1f5d33 at cc9d957, live 2026-11-29):** may row ng status ng PNP draft ng customer sa ibabaw ng Encode button, na pareho ang mga column sa Encoders Hub. May babala kapag nag-Save Transaction bago lumabas ang Reference #, pero puwede pa rin. Sa Registered Clients, bawat NPC row ay may Stage badge, **Tingnan** (mga input na iba sa default) at **Encode** (pila sa PC: "Nakapila sa PC"). **Kinumpirma ni Christian na gumagana (2026-11-29).**
 
@@ -62,9 +62,10 @@
 - Dalawang paraan: (1) **batch file** ayon sa template ng PrimeOne (27 column; ERP ang gagawa ng file), o (2) isa-isang issuance sa `/issuance` gamit ang browser automation.
 - Kulang sa ERP: ang mga detalye ng sasakyan (Plate, MV File, Chassis, Engine, Make, Model, Year, Body Type, Color, timbang, kapasidad), ng may-ari (address, email, TIN), at ng policy (Coverage 1/3 taon, Authentication Type, LTO Branch, COC/Policy/OR #).
 - **Nakita pagkatapos mag-login (2026-11-29):** Renewal ang karaniwang issuance; required ang Plate # at MV File # (sinusuri laban sa LTO: error 604/603 kapag mali). Manual COC lang ang mayroon (63). Kumpleto na ang mga field at dropdown sa `docs/primeone-tpl-flow.md`.
-- Susunod: pumili ng paraan (batch file o isa-isa) at idagdag sa ERP ang TPL form na may mga field na ito.
+- **Napili (2026-11-29/30): isa-isang issuance gamit ang browser** (PrimeOne TPL encoder). Tapos na ang TPL form sa ERP; tingnan ang mga bahaging "TPL SA ERP" at "PRIMEONE TPL ENCODER" sa ibaba.
 
 ## 5. HINIHINTAY
+- [ ] Unang totoong TPL encode kasama ang encoder; test print ng OR/Policy/COC; import ng inayos na macro sa Excel. (Buong listahan: docs/session-log-2026-11-28-30.md)
 - [ ] I-check kung live na: Encode Runs Now, Mobile No Leading Zero.
 
 ## NBI CLEARANCE AUTOMATION (bagong project, sinimulan 2026-11-28)
