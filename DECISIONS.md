@@ -56,6 +56,13 @@
 
 - **POS at PNP (ERP commits b1f5d33 at cc9d957, live 2026-11-29):** may row ng status ng PNP draft ng customer sa ibabaw ng Encode button, na pareho ang mga column sa Encoders Hub. May babala kapag nag-Save Transaction bago lumabas ang Reference #, pero puwede pa rin. Sa Registered Clients, bawat NPC row ay may Stage badge, **Tingnan** (mga input na iba sa default) at **Encode** (pila sa PC: "Nakapila sa PC"). **Kinumpirma ni Christian na gumagana (2026-11-29).**
 
+## TPL INSURANCE AUTOMATION (PrimeOne, sinimulan 2026-11-29)
+- **Site:** primeone.com.ph (ang primeone.com ay hindi sumasagot). Portal ng ahente: Username + Password ng office, may reCAPTCHA (encoder). Pag-aaral: [`docs/primeone-tpl-flow.md`](docs/primeone-tpl-flow.md).
+- **May bayad ang bawat issuance mula sa wallet ng ahente**, kaya laging may kumpirmasyon ng encoder bago mag-submit.
+- Dalawang paraan: (1) **batch file** ayon sa template ng PrimeOne (27 column; ERP ang gagawa ng file), o (2) isa-isang issuance sa `/issuance` gamit ang browser automation.
+- Kulang sa ERP: ang mga detalye ng sasakyan (Plate, MV File, Chassis, Engine, Make, Model, Year, Body Type, Color, timbang, kapasidad), ng may-ari (address, email, TIN), at ng policy (Coverage 1/3 taon, Authentication Type, LTO Branch, COC/Policy/OR #).
+- Susunod: mag-login ang encoder (titingin lang) para makita ang mga dropdown at kung paano pumili ng COC; pumili ng paraan.
+
 ## 5. HINIHINTAY
 - [ ] I-check kung live na: Encode Runs Now, Mobile No Leading Zero.
 
