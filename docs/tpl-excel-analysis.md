@@ -97,3 +97,15 @@ May **indent** din ang ilang cell (hal. pangalan sa Policy: 6, sa OR: 4). Sa COC
 | Verification Code (E11) | AUTH CODE (galing sa PrimeOne pagkatapos ng issuance) | |
 | Premium Total (C6) | (charge sa wallet) | breakdown sa OR |
 | — | Model/Series, Body Type, Color, Unladen Weight, Authorized Capacity, LTO Branch | **wala sa Excel; kailangan sa PrimeOne** |
+
+## Inayos na Excel: TPL - PRIMADZ EDITED 3.xlsm (2026-11-29)
+Ang **OR-Print D12, D14 at D16** lang ang binago (walang ginalaw sa layout, macro o button). Idinagdag ang 300, 350, 500 at 600, at blangko ("") sa halip na FALSE kapag wala ang premium. Nakatakdang mag-recalculate pagbukas (`fullCalcOnLoad`).
+
+| Premium | D12 | D14 | D15 (12%) | D16 | D17 | Total |
+|---|---|---|---|---|---|---|
+| 300 | 123.91 | 32.62 | 36.00 | 37.07 | 70.40 | 300 |
+| 350 | 152.07 | 40.03 | 42.00 | 45.50 | 70.40 | 350 |
+| 500 | 236.55 | 62.28 | 60.00 | 70.77 | 70.40 | 500 |
+| 600 | 292.88 | 77.10 | 72.00 | 87.62 | 70.40 | 600 |
+
+Hati ng ₱950 ang ginamit (sabi ng may-ari: sundin ang Excel). Sinubok sa LibreOffice: tama ang OR-Print at Policy-Print sa 300/350/500/600/950. Hindi pa inaayos ang Policy E7 (#REF!), COC NEW B14 at ang D1/E1.
