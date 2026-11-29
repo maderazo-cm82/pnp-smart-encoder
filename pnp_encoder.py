@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.11.29.4"
+VERSION = "2026.11.29.5"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -139,6 +139,10 @@ class Record:
 
     def used_defaults(self) -> list[str]:
         return [k for k in DEFAULTS if not cell_str(self.data.get(k))]
+
+
+# Universal password ng PNP accounts na ginagamit sa office (desisyon ni Christian, 2026-11-29).
+OFFICE_PNP_PASSWORD = "Uni12341234!"
 
 
 def password_problems(p: str) -> list[str]:
@@ -1960,13 +1964,7 @@ def setup_config(here: Path) -> bool:
         encoder = ""
         print("Tip: iwanang blangko ang ERP username kung nagpapalitan ang encoder; itatanong ito tuwing bubuksan.")
         erp_username = input("ERP username ng gumagamit ng PC na ito (Enter = itanong tuwing takbo): ").strip()
-        pnp_password = ""
-        while not pnp_password:
-            pnp_password = input("Fixed password ng PNP accounts (itanong sa admin): ").strip()
-            bad = password_problems(pnp_password)
-            if bad:
-                print(f"[X] Hindi puwede sa pnpclearance.ph: {', '.join(bad)}. Subukan ulit.")
-                pnp_password = ""
+        pnp_password = OFFICE_PNP_PASSWORD  # universal password ng office; hindi na itinatanong
     except (EOFError, KeyboardInterrupt):
         return False
     cfg = {
@@ -2087,15 +2085,14 @@ def main():
         USE_TK = False  # terminal mode: walang dialog window
 
     if use_erp:
-        missing = [k for k in ("erp_url", "runner_token", "pnp_password") if not cfg.get(k)]
+        missing = [k for k in ("erp_url", "runner_token") if not cfg.get(k)]
         if missing:
             print("Kulang sa config.json:", ", ".join(missing))
             return
-        bad = password_problems(str(cfg["pnp_password"]))
-        if bad:
-            print(f"[X] Mali ang \"pnp_password\" sa config.json ({', '.join(bad)}). Lahat ng applicant ay "
-                  "magka-error. Ilagay ang parehong fixed password na nasa ibang PC, i-save, at buksan ulit.")
-            return
+        if not cfg.get("pnp_password") or password_problems(str(cfg["pnp_password"])):
+            if cfg.get("pnp_password"):
+                print("[!] Mali ang \"pnp_password\" sa config.json; ang universal password ng office ang gagamitin.")
+            cfg["pnp_password"] = OFFICE_PNP_PASSWORD
         store = ErpStore(cfg["erp_url"], cfg["runner_token"], cfg["pnp_password"],
                          str(cfg.get("branch", "")).upper(), bool(cfg.get("include_errors")),
                          runner_id=str(cfg.get("runner_id") or cfg.get("encoder_name") or ""))

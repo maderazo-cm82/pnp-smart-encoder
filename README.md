@@ -16,13 +16,14 @@ Program na nag-e-encode ng PNP National Police Clearance applicant mula sa ERP (
 | `install.command`, `run.command` | Pag-install at pagpapatakbo sa Mac |
 | `config.example.json` | Halimbawa ng setting. Ang totoong `config.json` ay nasa bawat PC lang at **hindi** inilalagay dito. |
 | `requirements.txt` | Mga Python package |
-| `PNP_Clearance_Encoding_Template.xlsx` | Lumang Excel mode (ERP na ang ginagamit ngayon) |
 | `tests/` | Mga test laban sa simulation ng pnpclearance.ph at ng ERP |
-| `tools/build_template.py` | Gumagawa ng Excel template |
+| `tools/build_package.py` | Gumagawa ng ZIP para sa Windows at Mac (auto-update) |
 
 ## Mga lihim — huwag i-commit
 
-Ang `config.json` (may runner token at password), mga log, at mga screenshot ng applicant ay nasa `.gitignore`. Itinatanong ng program ang token at password sa unang takbo sa bawat PC.
+Ang `config.json` (may runner token), mga log, at mga screenshot ng applicant ay nasa `.gitignore`. Itinatanong ng program ang runner token sa unang takbo sa bawat PC.
+
+Ang universal password ng PNP accounts ng office ay nasa `pnp_encoder.py` (`OFFICE_PNP_PASSWORD`), ayon sa desisyon ni Christian (2026-11-29). Kaya private dapat ang repo na ito.
 
 ## Pagpapatakbo ng mga test
 

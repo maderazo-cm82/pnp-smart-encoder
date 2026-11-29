@@ -9,7 +9,7 @@
 - Binabago ang ERP sa **Google AI Studio** gamit ang mga prompt sa `prompts/`, o direktang push ni Claude kapag pinayagan.
 
 ## 2. Mga patakaran (mga napagkasunduan na)
-- Password ng PNP account: fixed, at nasa `config.json` ng bawat PC lang (hindi sa repo). Itinatanong ito sa unang takbo. Email: galing sa ERP.
+- Password ng PNP account: **universal password ng office, nakalagay na sa program** (`OFFICE_PNP_PASSWORD` sa `pnp_encoder.py`, desisyon ni Christian 2026-11-29; dati ay nasa `config.json` lang). Hindi na ito itinatanong sa setup; ginagamit din ito kapag kulang o mali ang password sa `config.json`. Dahil dito, nasa private repo at sa mga ZIP sa ERP ang password. Email: galing sa ERP.
 - Mga default: Height 169, Weight 60, Fair, Senior High School Graduate, Others, Roman Catholic, Blood Type Unknown, FILIPINO, Purpose General.
 - Police Station: Cabuyao → Cabuyao PS; San Pablo → San Pablo City PS.
 - Huwag i-on ang 2FA. Pinipindot ng program ang "Remind Me Later".
@@ -18,7 +18,7 @@
 - **Kapag may error**: hindi isinasara ang browser. May panel na may 4 na button: TAPOS NA (mano-mano), SUBUKAN ULIT, SUSUNOD NA APPLICANT, STOP.
 - Hindi kailanman nagbabayad ang program. Hindi rin nito sinasagutan ang CAPTCHA.
 - Ang Encode ay tumatakbo sa PC ng naka-login na ERP account (claim at lock).
-- Lihim ang runner token at ang password: hindi kailanman ilalagay sa repo o sa group chat.
+- Lihim ang runner token: hindi kailanman ilalagay sa repo o sa group chat. Ang PNP password ay nasa private repo na (tingnan sa itaas); huwag pa ring ilagay sa group chat.
 
 ## 3. Mga kilalang problema
 - **LandBank (lbp-eservices.com)**: hinaharang ang browser ng program ("Error 15", security service). Hindi ito lulusutan. **Nakumpirma (2026-11-28): gumagana sa sariling Chrome.** May button na sa panel: "BUKSAN SA SARILING CHROME (LandBank)" + Kopyahin ang EMAIL/PASSWORD. Gumagana ang GCash sa browser ng program.
