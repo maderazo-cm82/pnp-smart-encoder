@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.11.29.2"
+VERSION = "2026.11.29.3"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -2047,8 +2047,9 @@ def self_update(cfg: dict, here: Path):
     if cfg.get("auto_update") is False or not cfg.get("erp_url") or not cfg.get("runner_token"):
         return
     try:
-        data = http_json("GET", f"{str(cfg['erp_url']).rstrip('/')}/api/pnp-runner/update?have={VERSION}",
-                         cfg["runner_token"])
+        platform = "mac" if sys.platform == "darwin" else "windows"
+        data = http_json("GET", f"{str(cfg['erp_url']).rstrip('/')}/api/pnp-runner/update"
+                                f"?have={VERSION}&platform={platform}", cfg["runner_token"])
         if not apply_update(here, data):
             return
     except Exception as e:
