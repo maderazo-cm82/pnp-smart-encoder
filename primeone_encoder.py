@@ -73,15 +73,15 @@ def plan_fields(item: dict) -> list[tuple[str, str, str]]:
         ("Make", "select", d.get("make") or ""),
         ("Model/Series", "select", d.get("model") or ""),
         ("Vehicle Year", "text", d.get("yearModel") or ""),
-        ("Unladen Weight", "text", d.get("unladenWeightKg") or ""),
+        ("Unladen Weight/GVW (KG)", "text", d.get("unladenWeightKg") or ""),
         ("Body Type", "select", d.get("bodyType") or ""),
         ("Authorized Capacity", "text", d.get("authorizedCapacity") or ""),
         ("Color", "text", d.get("color") or ""),
         ("Assured Name", "text", (item.get("customerName") or "").upper()),
-        ("Contact", "text", contact),
-        ("Email", "text", d.get("email") or ""),
-        ("Address", "text", (d.get("address") or "").upper()),
-        ("TIN", "text", d.get("tin") or ""),
+        ("Assured Contact #", "text", contact),
+        ("Email Address", "text", d.get("email") or ""),
+        ("Assured Address", "text", (d.get("address") or "").upper()),
+        ("TIN #", "text", d.get("tin") or ""),
     ]
     return [x for x in f if x[2]]
 
@@ -131,8 +131,7 @@ FIELD_BY_LABEL_JS = r"""
   const want = n(label);
   const root = [...document.querySelectorAll('[role="dialog"]')].filter(d => d.offsetParent !== null).pop() || document;
   const labels = [...root.querySelectorAll('label')];
-  const lab = labels.find(l => n(l.innerText) === want) || labels.find(l => n(l.innerText).startsWith(want))
-    || labels.find(l => n(l.innerText).includes(want));
+  const lab = labels.find(l => n(l.innerText) === want);
   if (!lab) return null;
   let box = lab.parentElement, input = null;
   for (let i = 0; i < 4 && box && !input; i++, box = box.parentElement) {
@@ -248,13 +247,23 @@ class PrimeOne:
             return f"naka-disable ang '{label}'"
         sel = info["sel"]
         if info["tag"] == "SELECT":
-            ok = p.evaluate(r"""([sel, text]) => {
-                const n = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
-                const el = document.querySelector(sel);
-                const o = [...el.options].find(o => n(o.text) === n(text)) || [...el.options].find(o => n(o.text).startsWith(n(text)));
-                if (!o) return false;
-                el.value = o.value; el.dispatchEvent(new Event('change', {bubbles: true})); return true; }""", [sel, value])
-            return "" if ok else f"walang '{value}' sa {label}"
+            # Hintayin ang mga option (hal. LTO MV Type ay depende sa Vehicle Type)
+            val = None
+            for _ in range(20):
+                val = p.evaluate(r"""([sel, text]) => {
+                    const n = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                    const el = document.querySelector(sel);
+                    const o = [...el.options].find(o => n(o.text) === n(text))
+                      || [...el.options].find(o => n(o.text).startsWith(n(text)))
+                      || [...el.options].find(o => n(text).length > 1 && n(o.text).includes(n(text)));
+                    return o ? o.value : null; }""", [sel, value])
+                if val is not None:
+                    break
+                p.wait_for_timeout(300)
+            if val is None:
+                return f"walang '{value}' sa {label} (piliin nang mano-mano)"
+            p.select_option(sel, value=val)
+            return ""
         if info.get("combo") or kind in ("select", "search"):
             p.click(sel)
             p.fill(sel, value)
