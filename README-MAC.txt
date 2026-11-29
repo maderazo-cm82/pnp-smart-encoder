@@ -30,3 +30,9 @@ Kapag may error: tingnan ang "Remarks / Error" sa Excel at ang screenshot
 sa folder na "logs", at ipadala kay Claude.
 
 Basahin din ang README.txt para sa buong paliwanag ng Status at mga patakaran.
+
+MGA UPDATE
+----------
+Awtomatiko: tuwing bubuksan ang run.command, kinukuha nito sa ERP ang bagong version (kung mayroon)
+at kusang bumubukas ulit. Hindi ginagalaw ang config.json at logs. Bagong Mac: i-download ang ZIP sa
+ERP > Operations > Automation Updates, i-extract, tapos install.command.

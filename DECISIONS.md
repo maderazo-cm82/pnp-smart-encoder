@@ -52,6 +52,8 @@
 - **Finalized payroll na hindi lumalabas sa Finance/HR:** sa pagsubok, gumagana ang server (lumalabas sa ibang admin). Hinala: kulang ang permiso ng nag-finalize (kailangan ng Admin o FINANCE + MANAGE_PAYROLL); hindi nagpapakita ng error ang app kapag tinanggihan ng server (403), "FAILED" lang sa maliit na indicator. Hinihintay ang sagot: sinong account, may FAILED ba, may UNAUTHORIZED_SNAPSHOT_MUTATION_BLOCKED ba sa audit log.
 - **Bilis at layout (2026-11-28):** `pace_ms` 300 (mas mabagal, mas maingat na galaw); ERP sa kaliwa at automation sa kanan ng screen (`side_by_side`, `open_erp_window`).
 
+- **Auto-update ng smart encoder mula sa ERP (2026-11-29):** ERP → Operations → **Automation Updates** (ERP commit e4369b5). Iisang ZIP ng buong package; Full Admin lang ang makakapag-upload. Sa bawat pagbukas ng program, kinukuha ng PC ang bagong version gamit ang runner token, sinusuri (checksum, Python, VERSION), pinapalitan ang mga file maliban sa config.json at logs, at kusang bumubukas ulit. Backup: pnp_encoder.prev.py. Paggawa ng ZIP: `python3 tools/build_package.py`. **Isang beses na manual install** ng version 2026.11.29 sa bawat PC, dahil walang updater ang mga lumang version.
+
 ## 5. HINIHINTAY
 - [ ] I-check kung live na: Encode Runs Now, Mobile No Leading Zero.
 

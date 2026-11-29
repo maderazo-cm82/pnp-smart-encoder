@@ -35,6 +35,11 @@ python tests/test_pause.py       # pause sa schedule
 python tests/test_keepopen.py    # error panel (may sinadyang error)
 ```
 
-## Paggawa ng zip para sa mga PC
+## Paglabas ng bagong version (auto-update ng mga PC)
 
-Kopyahin ang mga file sa itaas, maliban sa `tests/`, `prompts/`, `docs/`, `tools/`, at sa mga `.md`, sa isang folder na `PNP-Encoder` (Windows) o `PNP-Encoder-Mac` (Mac), tapos i-zip. Sa pag-update ng PC, palitan lang ang `pnp_encoder.py` at `README.txt`; **huwag galawin ang `config.json`**.
+1. Itaas ang `VERSION` sa itaas ng `pnp_encoder.py`.
+2. `python3 tools/build_package.py` → `dist/PNP-Encoder-<VERSION>.zip` (buong package; walang config.json, logs, tests, docs).
+3. I-upload ang ZIP sa ERP: **Operations → Automation Updates** (Full Admin), gamit ang parehong version.
+4. Kusang mag-a-update ang bawat PC sa susunod na pagbukas ng program (`GET /api/pnp-runner/update`, runner token). Sinusuri ang checksum, ang Python, at ang VERSION sa loob ng ZIP; hindi ginagalaw ang `config.json` at `logs`.
+
+Mga test ng update: `python3 tests/test_self_update.py`.

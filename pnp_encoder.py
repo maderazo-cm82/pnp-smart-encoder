@@ -20,6 +20,9 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+# Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
+VERSION = "2026.11.29"
+
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
 
@@ -427,7 +430,7 @@ class ErpStore:
         try:
             http_json("POST", f"{self.base}/api/pnp-runner/heartbeat", self.token, {
                 "runnerId": self.runner_id, "branch": self.branch, "encoder": encoder,
-                "erpUser": self.erp_user, "busy": busy, "version": "2026.11.27b"})
+                "erpUser": self.erp_user, "busy": busy, "version": VERSION})
         except RuntimeError as e:
             if "ERP 404" in str(e):
                 self._hb_off = True  # luma pa ang ERP
@@ -1983,6 +1986,70 @@ def setup_config(here: Path) -> bool:
     return True
 
 
+# Mga file na hindi ginagalaw ng update (setting at log ng bawat PC)
+KEEP_ON_UPDATE = {"config.json"}
+
+
+def apply_update(here: Path, data: dict) -> bool:
+    """Pinapalitan ang buong package (ZIP mula sa ERP) maliban sa config.json at logs. Sinusuri muna ang
+    checksum, ang VERSION sa loob, at kung tamang Python ang pnp_encoder.py. May backup na pnp_encoder.prev.py.
+    Ibinabalik kung napalitan."""
+    import base64
+    import hashlib
+    import io
+    import zipfile
+    version = str(data.get("version") or "")
+    if not data.get("zipBase64") or not version or version == VERSION:
+        return False
+    raw = base64.b64decode(data["zipBase64"])
+    if hashlib.sha256(raw).hexdigest() != data.get("sha256"):
+        raise ValueError("hindi tugma ang checksum")
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        mains = [n for n in z.namelist() if n.rsplit("/", 1)[-1] == "pnp_encoder.py"]
+        if len(mains) != 1:
+            raise ValueError("walang pnp_encoder.py sa ZIP")
+        root = mains[0][: -len("pnp_encoder.py")]
+        code = z.read(mains[0]).decode("utf-8")
+        compile(code, "pnp_encoder.py", "exec")  # SyntaxError: hindi papalitan
+        if f'VERSION = "{version}"' not in code:
+            raise ValueError("hindi tugma ang VERSION sa loob ng pnp_encoder.py")
+        files = {}
+        for n in z.namelist():
+            rel = n[len(root):]
+            if not n.startswith(root) or not rel or n.endswith("/"):
+                continue
+            if rel in KEEP_ON_UPDATE or rel.startswith(("logs/", "erp-profile/")) or ".." in rel.split("/"):
+                continue
+            files[rel] = z.read(n)
+    (here / "pnp_encoder.prev.py").write_bytes((here / "pnp_encoder.py").read_bytes())
+    for rel, content in files.items():
+        target = here / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(target.name + ".new")
+        tmp.write_bytes(content)
+        tmp.replace(target)
+    return True
+
+
+def self_update(cfg: dict, here: Path):
+    """Sa pagbukas: kung may bagong bersyon sa ERP, i-download, palitan ang package at buksan ulit.
+    Hindi kailanman pinipigilan ang encode: kapag may problema, tuloy sa kasalukuyang bersyon."""
+    import subprocess
+    if cfg.get("auto_update") is False or not cfg.get("erp_url") or not cfg.get("runner_token"):
+        return
+    try:
+        data = http_json("GET", f"{str(cfg['erp_url']).rstrip('/')}/api/pnp-runner/update?have={VERSION}",
+                         cfg["runner_token"])
+        if not apply_update(here, data):
+            return
+    except Exception as e:
+        print(f"[!] Hindi ma-update ({e}). Tuloy sa bersyon {VERSION}.")
+        return
+    print(f"[UPDATE] Na-update sa bersyon {data.get('version')}: {data.get('notes') or ''}")
+    print("[UPDATE] Binubuksan ulit ang program...")
+    sys.exit(subprocess.call([sys.executable, str(here / "pnp_encoder.py")] + sys.argv[1:]))
+
+
 def main():
     global USE_TK
     here = Path(__file__).resolve().parent
@@ -1991,6 +2058,8 @@ def main():
         if not setup_config(here):
             return
     cfg = load_config(here)
+    print(f"PNP Smart Encoder bersyon {VERSION}")
+    self_update(cfg, here)
     if not cfg and (here / "config.json").exists() and not xlsx_arg:
         print("[X] May mali sa config.json (tingnan ang mensahe sa itaas). Ayusin ito o burahin para i-setup ulit.")
         return

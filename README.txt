@@ -43,6 +43,17 @@ Gagawin nito ang config.json, at mula noon sa erp.primadz.com na kukunin ang mga
 Ang Excel ay ginagamit LANG kapag "source": "excel" sa config.json.
 
 
+MGA UPDATE (awtomatiko mula sa ERP)
+-----------------------------------
+Tuwing bubuksan ang program (run.bat), tinitingnan nito sa ERP kung may bagong version.
+Kapag mayroon: dina-download, sinusuri, pinapalitan ang mga file ng program, at kusang bumubukas ulit.
+Hindi ginagalaw ang config.json at ang folder na logs. May backup: pnp_encoder.prev.py.
+Kapag may problema sa update, tuloy lang sa lumang version (walang naaabala).
+Para ma-update: isara at buksan ulit ang program. Makikita sa itaas ng screen ang "bersyon ...".
+Bagong PC: i-download ang ZIP sa ERP > Operations > Automation Updates, i-extract, tapos install.bat.
+Para patayin ang auto-update sa isang PC: ilagay ang "auto_update": false sa config.json.
+
+
 ARAW-ARAW NA PAGGAMIT
 ---------------------
 1. Punan ang PNP_Clearance_Encoding_Template.xlsx (sheet "Encode", simula row 3).
