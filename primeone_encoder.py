@@ -247,23 +247,27 @@ class PrimeOne:
             return f"naka-disable ang '{label}'"
         sel = info["sel"]
         if info["tag"] == "SELECT":
-            # Hintayin ang mga option (hal. LTO MV Type ay depende sa Vehicle Type)
-            val = None
+            # Muling hanapin ang field bawat subok: pinapalitan ng React ang element kapag nagbago ang
+            # ibang field (hal. LTO MV Type ay depende sa Vehicle Type).
+            seen = []
             for _ in range(20):
-                val = p.evaluate(r"""([sel, text]) => {
+                info = self.field(label) or info
+                got = p.evaluate(r"""([sel, text]) => {
                     const n = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
                     const el = document.querySelector(sel);
-                    const o = [...el.options].find(o => n(o.text) === n(text))
-                      || [...el.options].find(o => n(o.text).startsWith(n(text)))
-                      || [...el.options].find(o => n(text).length > 1 && n(o.text).includes(n(text)));
-                    return o ? o.value : null; }""", [sel, value])
-                if val is not None:
-                    break
+                    if (!el) return {gone: true};
+                    const opts = [...el.options].filter(o => o.value !== '');
+                    const o = opts.find(o => n(o.text) === n(text))
+                      || opts.find(o => n(o.text).startsWith(n(text)))
+                      || opts.find(o => n(text).length > 1 && n(o.text).includes(n(text)));
+                    return {value: o ? o.value : null, opts: opts.slice(0, 12).map(o => o.text.trim())}; }""",
+                                [info["sel"], value])
+                if got.get("value") is not None:
+                    p.select_option(info["sel"], value=got["value"])
+                    return ""
+                seen = got.get("opts") or seen
                 p.wait_for_timeout(300)
-            if val is None:
-                return f"walang '{value}' sa {label} (piliin nang mano-mano)"
-            p.select_option(sel, value=val)
-            return ""
+            return f"walang '{value}' sa {label} (piliin nang mano-mano; mga pagpipilian: {', '.join(seen)})"
         if info.get("combo") or kind in ("select", "search"):
             p.click(sel)
             p.fill(sel, value)
@@ -289,6 +293,43 @@ class PrimeOne:
                 problems.append(why)
             self.page.wait_for_timeout(250)
         return problems
+
+    def read_value(self, label: str) -> str:
+        """Ang nakikitang laman ng field (pati ang napiling option ng select o react-select)."""
+        return self.page.evaluate(r"""([label]) => {
+          const n = s => (s || '').replace(/[*:]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+          const form = document.querySelector('[role="dialog"] form') || document;
+          const lab = [...form.querySelectorAll('label')].find(l => n(l.innerText) === n(label));
+          if (!lab) return '';
+          let box = lab.parentElement;
+          for (let i = 0; i < 4 && box; i++, box = box.parentElement) {
+            const sel = box.querySelector('select');
+            if (sel) return sel.selectedIndex > 0 ? sel.options[sel.selectedIndex].text.trim() : '';
+            const single = box.querySelector('[class*="singleValue"]');
+            if (single) return single.innerText.trim();
+            const inp = [...box.querySelectorAll('input:not([type=hidden]),textarea')].find(e => e.offsetParent !== null && !e.closest('[class*="-container"]'));
+            if (inp) return inp.value;
+          }
+          return '';
+        }""", [label])
+
+    def verify_form(self, item: dict) -> list[str]:
+        """Ikinukumpara ang laman ng form sa ERP; ibinabalik ang mga hindi tugma."""
+        bad = []
+        for label, kind, value in plan_fields(item):
+            got = (self.read_value(label) or "").strip()
+            want = value.strip()
+            if kind == "date":
+                ok = got == want
+            elif label == "LTO Branch":
+                ok = got.startswith(want) or want.lower() in got.lower()
+            elif kind in ("select", "search"):
+                ok = bool(got) and (got.lower().startswith(want.lower()) or want.lower() in got.lower())
+            else:
+                ok = got.upper() == want.upper()
+            if not ok:
+                bad.append(f"{label}: nasa form '{got or '(blangko)'}', sa ERP '{want}'")
+        return bad
 
     def dialog_open(self) -> bool:
         return self.page.locator('[role="dialog"]:visible').count() > 0
@@ -337,6 +378,9 @@ def process(po: PrimeOne, q: TplQueue, item: dict):
     po.log(f"Ine-encode: {name} (COC {coc_no})")
     po.open_form((d.get("transactionType") or "RENEWAL") != "NEW")
     problems = po.fill_form(item)
+    po.page.wait_for_timeout(800)
+    mismatches = po.verify_form(item)
+    problems += [m for m in mismatches if not any(m.split(":")[0] in p for p in problems)]
     warn = ("<div style='background:#FFF4CE;padding:6px;margin:6px 0;border-radius:6px'><b>Hindi napunan:</b><br>"
             + "<br>".join(esc(x) for x in problems) + "</div>") if problems else ""
     buttons = [
