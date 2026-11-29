@@ -131,7 +131,7 @@ FIELD_BY_LABEL_JS = r"""
   const want = n(label);
   const root = [...document.querySelectorAll('[role="dialog"]')].filter(d => d.offsetParent !== null).pop() || document;
   const labels = [...root.querySelectorAll('label')];
-  const lab = labels.find(l => n(l.innerText) === want);
+  const lab = labels.find(l => n(l.innerText) === want && l.offsetParent !== null);
   if (!lab) return null;
   // <div><div class="mb-2"><label/></div> FIELD </div>: hanapin lang sa lolo ng label (hindi sa ibang field)
   const box = lab.parentElement && lab.parentElement.parentElement;
@@ -298,7 +298,7 @@ class PrimeOne:
           const n = s => (s || '').replace(/[*:]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
           const form = document.querySelector('[role="dialog"] form') || document;
           const lab = [...form.querySelectorAll('label')].find(l => n(l.innerText) === n(label));
-          if (!lab) return null;
+          if (!lab || lab.offsetParent === null) return null;  // nakatago ang field
           // <div><div class="mb-2"><label/></div> FIELD </div>: ang field ay nasa lolo ng label lang
           const box = lab.parentElement && lab.parentElement.parentElement;
           if (!box) return '';
