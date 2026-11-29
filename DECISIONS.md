@@ -99,3 +99,14 @@
   2. Pa-confirm sa customer bago mag-Encode + mas mahigpit na tsek
   3. Screenshot bilang patunay + report ng mali
   4. Araw-araw na tsek sa site
+
+## TPL SA ERP: PrimeOne details, Encode queue at print na galing sa Excel (2026-11-29)
+- **Pinagmulan:** `TPL - PRIMADZ EDITED 2.xlsm`. Pagsusuri: `docs/tpl-excel-analysis.md`. Hindi binago ang Excel.
+- **FALSE sa Excel:** ang OR-Print D12/D14/D16 ay nested IF na may 0/650/950/1250/1800 lang; walang 350, kaya FALSE. Sa ERP: talaan ng breakdown (TPL Rates > OR Breakdown); blangko ang linya kapag wala pa. **Kailangan pa ang tamang breakdown ng ₱350** (Basic + D14 + D16 = 237.60).
+- **POS (TPL POS and Database):** may "PrimeOne at Print Details" (Renewal/New, Plate, MV File, Engine, Chassis, Make, Model, Year, Body Type, Color, Unladen Weight, Capacity, Vehicle Type, LTO MV Type, LTO Branch, Address, Email, TIN, Inception, COC/Policy/OR #, Verification Code, Prepared/Referred By). Puwedeng mag-save ng bayad kahit kulang; kinukumpleto sa **Details** sa table.
+- **Encode queue:** button na **Encode** sa bawat row (hindi papayag kapag kulang ang required ng PrimeOne). **Isa-isa lang** ang ibinibigay sa runner dahil isang PC lang ang puwedeng naka-open sa PrimeOne. Ang naiwang ENCODING na walang update nang 30 minuto ay ibinibigay ulit.
+  - Runner API (parehong token ng PNP runner): `GET /api/tpl-runner/queue`, `POST /api/tpl-runner/claim {runnerId}` (sagot: `item` o `busy`), `POST /api/tpl-runner/result {id, runnerId, status: DONE|ERROR|QUEUED, remarks, cocNo, authCode, policyNo, orNo}`.
+  - Nasa `encode` ng TPL record ang status; sa merge, ang mas bagong `encode.updatedAt` ang nananalo para hindi mabura ng lumang browser ang update ng runner.
+  - Kapag naging **Tapos** habang bukas ang TPL page, kusang bubukas ang print window.
+- **Print:** OR, Policy, COC at COC bagong form, kapareho ng Excel (A4). May "Usog (mm)" kada PC.
+- **Hindi pa tapos:** ang PrimeOne module ng Smart Encoder (gagamit ng API sa itaas). Hindi kailanman magsa-submit nang kusa: ang encoder ang pipindot ng Submit dahil may bayad sa wallet.
