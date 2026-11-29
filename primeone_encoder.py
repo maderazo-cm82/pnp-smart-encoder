@@ -133,11 +133,9 @@ FIELD_BY_LABEL_JS = r"""
   const labels = [...root.querySelectorAll('label')];
   const lab = labels.find(l => n(l.innerText) === want);
   if (!lab) return null;
-  let box = lab.parentElement, input = null;
-  for (let i = 0; i < 4 && box && !input; i++, box = box.parentElement) {
-    input = (lab.htmlFor && root.querySelector('#' + CSS.escape(lab.htmlFor)))
-      || [...box.querySelectorAll('input:not([type=hidden]),select,textarea')].find(e => e.offsetParent !== null);
-  }
+  // <div><div class="mb-2"><label/></div> FIELD </div>: hanapin lang sa lolo ng label (hindi sa ibang field)
+  const box = lab.parentElement && lab.parentElement.parentElement;
+  const input = box && [...box.querySelectorAll('input:not([type=hidden]),select,textarea')].find(e => e.offsetParent !== null);
   if (!input) return null;
   const tag = 'pnp-' + Math.random().toString(36).slice(2, 8);
   input.setAttribute('data-p1', tag);
@@ -301,16 +299,16 @@ class PrimeOne:
           const form = document.querySelector('[role="dialog"] form') || document;
           const lab = [...form.querySelectorAll('label')].find(l => n(l.innerText) === n(label));
           if (!lab) return '';
-          let box = lab.parentElement;
-          for (let i = 0; i < 4 && box; i++, box = box.parentElement) {
-            const sel = box.querySelector('select');
-            if (sel) return sel.selectedIndex > 0 ? sel.options[sel.selectedIndex].text.trim() : '';
-            const single = box.querySelector('[class*="singleValue"]');
-            if (single) return single.innerText.trim();
-            const inp = [...box.querySelectorAll('input:not([type=hidden]),textarea')].find(e => e.offsetParent !== null && !e.closest('[class*="-container"]'));
-            if (inp) return inp.value;
-          }
-          return '';
+          // <div><div class="mb-2"><label/></div> FIELD </div>: ang field ay nasa lolo ng label lang
+          const box = lab.parentElement && lab.parentElement.parentElement;
+          if (!box) return '';
+          const sel = box.querySelector('select');
+          if (sel) return sel.selectedIndex > 0 ? sel.options[sel.selectedIndex].text.trim() : '';
+          const single = box.querySelector('[class*="singleValue"]');
+          if (single) return single.innerText.trim();
+          if (box.querySelector('[class*="-container"]')) return '';
+          const inp = [...box.querySelectorAll('input:not([type=hidden]),textarea')].find(e => e.offsetParent !== null);
+          return inp ? inp.value : '';
         }""", [label])
 
     def verify_form(self, item: dict) -> list[str]:
