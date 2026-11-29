@@ -102,6 +102,35 @@ def find_issuance_row(rows: list[dict], coc_no: str) -> dict | None:
     return None
 
 
+NOTICE_RE = re.compile(r"Issuance ID:\s*(\d+)\s*\|\s*COC NO\.?:\s*([\w-]+)\s*-\s*\[Error\s*:\s*(\d+)\s*-\s*(.+?)\]?\s*$", re.I)
+
+ERROR_HELP = {
+    "604": "Wala sa LTO (LTMS) ang MV File No. Suriin ang MV File # sa OR/CR ng customer at itama sa ERP.",
+    "603": "Hindi tugma ang Vehicle Type / LTO MV Type sa nakatala sa LTO. Itama sa ERP ayon sa nakasaad.",
+}
+
+
+def parse_notice(text: str) -> dict | None:
+    """'Issuance ID: 67100906 | COC NO.: 06019755121 - [Error : 604-The MV File No. does not exist.]'"""
+    m = NOTICE_RE.search((text or "").strip())
+    if not m:
+        return None
+    return {"issuanceId": m.group(1), "coc": m.group(2), "code": m.group(3), "message": m.group(4).strip().rstrip("]")}
+
+
+def notice_for_coc(texts: list[str], coc_no: str) -> dict | None:
+    want = re.sub(r"\D", "", coc_no or "")
+    for t in texts:
+        n = parse_notice(t)
+        if n and want and re.sub(r"\D", "", n["coc"]) == want:
+            return n
+    return None
+
+
+def notice_remarks(n: dict) -> str:
+    return f"PrimeOne Error {n['code']}: {n['message']} {ERROR_HELP.get(n['code'], '')}".strip()
+
+
 # ---------------------------------------------------------------------------
 # ERP
 # ---------------------------------------------------------------------------
@@ -356,12 +385,36 @@ class PrimeOne:
           });
         }""")
 
+    def notice_texts(self) -> list[str]:
+        """Mga notification ng PrimeOne (hal. Error 604 / 603 pagkatapos ng Submit)."""
+        p = self.page
+        try:
+            p.get_by_role("button", name="View notifications").click(force=True, timeout=5000)
+            p.wait_for_timeout(1500)
+        except Exception:
+            pass
+        try:
+            texts = p.evaluate("""() => [...document.querySelectorAll('h5, p, div')]
+                .filter(e => e.children.length === 0 && /Issuance ID:/i.test(e.innerText || ''))
+                .map(e => e.innerText.trim())""")
+        except Exception:
+            texts = []
+        try:
+            p.keyboard.press("Escape")
+        except Exception:
+            pass
+        return texts
+
     def wait_auth_code(self, coc_no: str) -> dict | None:
+        """Hinihintay ang AUTH CODE ng COC; ibinabalik ang {'error': ...} kapag may Error notice (604/603)."""
         end = time.time() + AUTH_CODE_WAIT_SECONDS
         row = None
         while time.time() < end:
             self.page.goto(f"{SITE}/issuance", wait_until="domcontentloaded")
             self.page.wait_for_timeout(3000)
+            notice = notice_for_coc(self.notice_texts(), coc_no)
+            if notice:
+                return {"error": notice}
             row = find_issuance_row(self.read_issuance_rows(), coc_no)
             if row and row.get("authCode") and row["authCode"] not in ("-", "N/A"):
                 return row
@@ -391,7 +444,8 @@ def process(po: PrimeOne, q: TplQueue, item: dict):
         {"id": "stop", "label": "STOP", "color": "#595959"},
     ]
     html = (f"<b>{esc(name)}</b><br>{warn}"
-            "Suriin ang form. Kapag tama, <b>ikaw ang pipindot ng Submit</b> sa PrimeOne "
+            "Suriin ang form, lalo na ang <b>MV File #</b> (kapag wala ito sa LTO, Error 604 pagkatapos ng Submit). "
+            "Kapag tama, <b>ikaw ang pipindot ng Submit</b> sa PrimeOne "
             "(may bayad sa wallet). Pagkatapos, pindutin ang <b>TAPOS NA</b>.<hr>" + summary_html(item))
     action = po.wait_action(f"form-{item['id']}", "PrimeOne TPL: suriin at i-Submit", html, buttons)
     if action == "requeue":
@@ -403,6 +457,21 @@ def process(po: PrimeOne, q: TplQueue, item: dict):
         po.log(f"ERROR: {remarks}")
         return
     row = po.wait_auth_code(coc_no)
+    if row and row.get("error"):
+        n = row["error"]
+        remarks = notice_remarks(n)
+        q.result(item["id"], "ERROR", remarks, cocNo=coc_no)
+        po.log(f"ERROR mula sa PrimeOne: {name}: {remarks}")
+        po.wait_action(
+            f"notice-{item['id']}", "PrimeOne: MAY ERROR ang issuance",
+            f"<div style='background:#FDE7E9;padding:8px;border-radius:6px;color:#8A1C1C'><b>{esc(name)}</b><br>"
+            f"COC # {esc(n['coc'])} (Issuance ID {esc(n['issuanceId'])})<br><b>Error {esc(n['code'])}:</b> {esc(n['message'])}</div>"
+            f"<p>{esc(ERROR_HELP.get(n['code'], 'Tingnan ang detalye sa PrimeOne.'))}</p>"
+            "<p>Naitala na ito sa ERP bilang <b>Error</b>. Itama ang detalye sa ERP (Details) at pindutin ulit ang Encode. "
+            "Alamin din sa PrimeOne kung nabawasan ang wallet o nagamit ang COC.</p>",
+            [{"id": "ok", "label": "NABASA KO (susunod)", "color": "#1F3864"},
+             {"id": "stop", "label": "STOP", "color": "#595959"}])
+        return
     if row and row.get("authCode"):
         q.result(item["id"], "DONE", f"PrimeOne {row.get('status', '')}".strip(), cocNo=coc_no, authCode=row["authCode"])
         po.log(f"TAPOS: {name} AUTH CODE {row['authCode']}")

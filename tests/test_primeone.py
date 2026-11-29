@@ -45,6 +45,17 @@ def test_find_issuance_row_and_dates():
     assert po.branch_code("Cabuyao DO") == "Cabuyao DO"
 
 
+def test_error_notice_604():
+    texts = ["Version: f836039",
+             "Issuance ID: 67100906 | COC NO.: 06019755121 - [Error : 604-The MV File No. does not exist.]",
+             'Issuance ID: 62413067 | COC NO.: 06020101755 - [Error : 603-Vehicle classification does not match with LTMS classification "Utility Vehicle".]']
+    n = po.notice_for_coc(texts, "06019755121")
+    assert n == {"issuanceId": "67100906", "coc": "06019755121", "code": "604", "message": "The MV File No. does not exist."}
+    assert "MV File" in po.notice_remarks(n) and "604" in po.notice_remarks(n)
+    assert po.notice_for_coc(texts, "06020101755")["code"] == "603"
+    assert po.notice_for_coc(texts, "999") is None
+
+
 def test_panel_never_submits():
     src = (Path(__file__).resolve().parents[1] / "primeone_encoder.py").read_text(encoding="utf-8")
     assert 'name="Submit"' not in src and "'Submit'" not in src, "the program must never click Submit"
