@@ -61,7 +61,8 @@
 - **May bayad ang bawat issuance mula sa wallet ng ahente**, kaya laging may kumpirmasyon ng encoder bago mag-submit.
 - Dalawang paraan: (1) **batch file** ayon sa template ng PrimeOne (27 column; ERP ang gagawa ng file), o (2) isa-isang issuance sa `/issuance` gamit ang browser automation.
 - Kulang sa ERP: ang mga detalye ng sasakyan (Plate, MV File, Chassis, Engine, Make, Model, Year, Body Type, Color, timbang, kapasidad), ng may-ari (address, email, TIN), at ng policy (Coverage 1/3 taon, Authentication Type, LTO Branch, COC/Policy/OR #).
-- Susunod: mag-login ang encoder (titingin lang) para makita ang mga dropdown at kung paano pumili ng COC; pumili ng paraan.
+- **Nakita pagkatapos mag-login (2026-11-29):** Renewal ang karaniwang issuance; required ang Plate # at MV File # (sinusuri laban sa LTO: error 604/603 kapag mali). Manual COC lang ang mayroon (63). Kumpleto na ang mga field at dropdown sa `docs/primeone-tpl-flow.md`.
+- Susunod: pumili ng paraan (batch file o isa-isa) at idagdag sa ERP ang TPL form na may mga field na ito.
 
 ## 5. HINIHINTAY
 - [ ] I-check kung live na: Encode Runs Now, Mobile No Leading Zero.

@@ -92,8 +92,51 @@ Kadalasang galing ang mga ito sa **OR/CR ng sasakyan**, kaya puwedeng kopyahin m
 1. **Batch file (mas simple):** gagawa ang ERP ng file ayon sa template mula sa mga TPL ng araw, at ia-upload ng encoder (o ng program) sa PrimeOne batch. Kita agad ng site ang mga error at ang Total Charges bago i-save. Kailangan: **eksaktong mga pangalan** ng dropdown (Authentication Type, Car Type, Vehicle Type, LTO MV Type, LTO Branch, Make, Model, Body Type) ayon sa PrimeOne.
 2. **Isa-isang issuance (gaya ng PNP smart encoder):** pupunuin ng program ang form sa `/issuance`, at ang encoder ang pipili ng COC at pipindot ng Submit (may bayad sa wallet).
 
-## Hindi pa alam (kailangan ng office account; mag-login ang encoder, titingin lang)
-- Ang mga listahan ng dropdown: Authentication Type, Car Type, Vehicle Type, LTO MV Type, LTO Branch, Make/Model, Body Type.
-- Kung alin ang talagang required, at kung paano pumili ng COC.
+## NAKITA pagkatapos mag-login (2026-11-29, office account; walang na-submit)
+
+### Dashboard
+- Nasa itaas: **Wallet (Load balance)** at **bilang ng COC**. Noong 2026-11-29: **Manual COC 63** (PC 11, MC 40, TC 12, CV 0, TL 0) at **Digital COC 0**. Kaya **Manual** ang Authentication Type na magagamit ngayon.
+- Notifications: may mga lumang issuance na nag-error ng **"604 – The MV File No. does not exist"** at **"603 – Vehicle classification does not match with LTMS classification"**. Ibig sabihin, **sinusuri ng PrimeOne ang MV File No. at ang classification laban sa LTO (LTMS)**.
+
+### Issuance page (`/issuance`)
+- Listahan: ID, TRAN TYPE (New Registration / Renewal), COC #, AUTH TYPE, AUTH CODE, STATUS (COMPLETED / PROCESSING). Ang mga huling issuance ay **Renewal** lahat.
+- Tatlong button: **New Registration**, **Renewal**, **Batch Registration** (+ Download batch template).
+- Parehong popup ang form, na may **Submit** at **Cancel** sa ibaba.
+
+### Renewal form (karamihan ng TPL natin) — ✱ = required
+| Grupo | Field | Uri / pagpipilian |
+|---|---|---|
+| Insurance | **Plate #** ✱ | search or create (max 8) |
+| | **MV File #** ✱ | search or create (max 15) |
+| | Authentication Type ✱ | Digital, Manual |
+| | Vehicle OR Trailer ✱ | Vehicle, Trailer |
+| | Vehicle Type ✱ | Private Car, Light Medium Trucks, Heavy Trucks, AC and Tourist Cars, Taxi PUJ and Mini Bus, PUB and tourist Bus, Motorcycles/Tricycles Trailers |
+| | LTO MV Type ✱ | depende sa Vehicle Type |
+| | Inception Date ✱ | default: ngayon |
+| | Expiration Date | default: +1 taon |
+| | COC # ✱ | search (lumalabas habang nagta-type) |
+| | Policy #, OR # | text, max 25, optional |
+| | LTO Branch | 508 opisina; malapit: 0420 Cabuyao DO, 0472 San Pablo DO, 0440 San Pablo Licensing Center, 0422 Calamba DO, 0421 DLRO Sta Rosa, 0476 Sta Cruz DO, 0418 San Pedro EO |
+| Vehicle | Motor/Engine # ✱, Serial/Chassis # ✱ | text, max 40 |
+| | Make ✱ | 161 brand (may Toyota, Mitsubishi, Honda, Nissan, Suzuki, Yamaha, Kawasaki, Isuzu, Hyundai, Kia, Ford, Kymco, BYD, CFMoto, SYM, Hino at iba pa). **Wala ang Foton, Rusi, Motorstar, Geely, Chery, MG**: alamin kung paano isinusulat ang mga ito |
+| | Model/Series ✱ | depende sa Make |
+| | Vehicle Year ✱, Unladen Weight/GVW (KG) ✱ | number |
+| | Body Type ✱ | mahabang listahan (Sedan, SUV, Pick-Up, Van, MTC/MC, Tricycle, Utility Vehicle, at iba pa) |
+| | Authorized Capacity ✱, Color ✱ | |
+| Owner | Assured Name ✱ | |
+| | Assured Contact # | optional |
+| | Email Address | optional |
+| | Assured Address ✱ | |
+| | TIN # | optional |
+
+### New Registration form
+Pareho sa Renewal, maliban sa: **walang Plate # at MV File #**, at may **Coverage ✱ (1 Year / 3 Years)**.
+
+### Para sa ERP (bagong TPL form sa POS)
+Kailangang kunin sa customer (karaniwang nasa OR/CR): **Plate #, MV File #, Engine #, Chassis #, Make, Model, Year, Body Type, Color, Unladen Weight, Authorized Capacity, Vehicle Type/LTO MV Type, address** (+ optional na TIN). Ang COC # ay pipiliin ng encoder mula sa mga naka-assign na COC.
+
+## Hindi pa alam
+- Ang listahan ng LTO MV Type (depende sa Vehicle Type) at ng Model (depende sa Make).
+- Paano isinusulat ang Make na wala sa listahan (Foton, Rusi, Motorstar at iba pa).
 - Ang itsura ng resulta (COC/Policy #) at kung saan ito kukunin para sa ERP.
 - Magkano ang charge kada issuance at ang laman ng wallet.
