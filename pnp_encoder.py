@@ -246,6 +246,20 @@ def parse_transactions(text: str) -> list[dict]:
     return [t for t in out if t["reference"]]
 
 
+def current_transactions(txs: list[dict], today: date) -> list[dict]:
+    """Transaction lang na ang appointment ay ngayon o sa hinaharap. Ang luma (lumipas na ang appointment,
+    hal. clearance noong nakaraang taon) ay hindi kailanman ituturing na Reference # ng encode na ito."""
+    out = []
+    for t in txs:
+        try:
+            d = datetime.strptime(t["appointment"].split("/")[0].strip(), "%b %d, %Y").date()
+        except ValueError:
+            continue
+        if d >= today:
+            out.append(t)
+    return out
+
+
 # ======================================================================
 # Excel
 # ======================================================================
@@ -1454,7 +1468,7 @@ class Encoder:
         label = info.get("label") or ""
         d = info.get("date")
 
-        txs = parse_transactions(page.inner_text("body"))
+        txs = current_transactions(parse_transactions(page.inner_text("body")), datetime.now(PH_TZ).date())
         tx = next((t for t in txs if d and d.strftime("%b %d, %Y") in t["appointment"]), txs[0] if txs else None)
         if not tx:
             raise ValueError("Na-save pero hindi mabasa ang Reference # sa Transaction History")
@@ -1696,7 +1710,7 @@ class Encoder:
                 self.login(page, rec)
                 page.goto(f"{BASE}/viewTransaction", wait_until="domcontentloaded")
             self.click_ok(page, timeout=1)
-            txs = parse_transactions(page.inner_text("body"))
+            txs = current_transactions(parse_transactions(page.inner_text("body")), datetime.now(PH_TZ).date())
             tx = txs[0] if txs else None
         except Exception as e:
             self.log(rec, "Transaction", "hindi mabasa", str(e))
@@ -1708,7 +1722,8 @@ class Encoder:
                          "Payment Status": tx["status"] or "PENDING"})
             self.log(rec, "Appointment", "OK", f"{tx['reference']} {tx['appointment']}")
         else:
-            vals["Remarks / Error"] = (note + "; walang nabasang Reference # sa Transaction History").strip("; ")
+            vals["Remarks / Error"] = (note + "; walang bagong Reference # (appointment ngayon o sa hinaharap) "
+                                               "sa Transaction History").strip("; ")
         self.book.write(rec, **vals)
         return tx
 
