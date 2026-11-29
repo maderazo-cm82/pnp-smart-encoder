@@ -39,7 +39,7 @@ python tests/test_keepopen.py    # error panel (may sinadyang error)
 
 1. Itaas ang `VERSION` sa itaas ng `pnp_encoder.py`.
 2. `python3 tools/build_package.py` → `dist/PNP-Encoder-<VERSION>.zip` (buong package; walang config.json, logs, tests, docs).
-3. I-upload ang ZIP sa ERP: **Operations → Automation Updates** (Full Admin), gamit ang parehong version.
+3. Kopyahin ang ZIP sa ERP repo (`Primadz-blends/automation/pnp-encoder/`), i-update ang `release.json` (version, fileName, notes), at i-push sa `main`. Walang upload o login.
 4. Kusang mag-a-update ang bawat PC sa susunod na pagbukas ng program (`GET /api/pnp-runner/update`, runner token). Sinusuri ang checksum, ang Python, at ang VERSION sa loob ng ZIP; hindi ginagalaw ang `config.json` at `logs`.
 
 Mga test ng update: `python3 tests/test_self_update.py`.
