@@ -46,6 +46,7 @@
   - Listahan ng old client: 3 taon mula sa huling pagbisita. Papalitan ng 3,103 returning client (2+ araw bumisita) gamit ang "Replace the whole list".
   - Printing: kapag na-release ang job order, buburahin ang pangalan at contact; sales figures lang ang matitira. Ang POS sale ay nagiging "Walk-in Customer". TPL: hanggang sa expiration. Nasa mismong pagsasama ng printing data ang tuntunin, kaya hindi ito maibabalik ng kopya sa ibang PC.
   - Hindi ginagalaw ang iba (audit trail, logs at iba pa).
+  - **Kinumpirma ni Christian (2026-11-29): tama ang lahat** (audit log, OLD CLIENT sa POS, printing "Released"). Napalitan ang listahan ng 3,103 returning client.
 - **Hindi pa naaayos:** nawawala ang KAPETOLIO sa Assigned Branches tuwing nagse-save ng admin account.
 - **Supervisor at payroll:** kailangan ng FINANCE module + MANAGE_PAYROLL sa HR settings ng supervisor para makapag-finalize.
 - **Finalized payroll na hindi lumalabas sa Finance/HR:** sa pagsubok, gumagana ang server (lumalabas sa ibang admin). Hinala: kulang ang permiso ng nag-finalize (kailangan ng Admin o FINANCE + MANAGE_PAYROLL); hindi nagpapakita ng error ang app kapag tinanggihan ng server (403), "FAILED" lang sa maliit na indicator. Hinihintay ang sagot: sinong account, may FAILED ba, may UNAUTHORIZED_SNAPSHOT_MUTATION_BLOCKED ba sa audit log.
