@@ -7,7 +7,7 @@ Program na kumukuha ng PNP Police Clearance applicant mula sa ERP (erp.primadz.c
 ine-encode sa pnpclearance.ph:
   1. Registration (o Login kung registered na)   2. Profile   3. Purpose at Police Station
 Pagkatapos, ang ENCODER na ang bahala sa schedule at bayad. Ibinabalik ng program sa ERP
-ang Reference #, Appointment, halaga at status.
+ang status (hal. Tapos na o Error).
 
 Hindi kailanman nagbabayad ang program, at hindi nito sinasagutan ang CAPTCHA.
 
@@ -44,20 +44,19 @@ ARAW-ARAW NA PAGGAMIT
 4. Sa schedule, HIHINTO ang program ("NAKA-PAUSE ANG AUTOMATION"). Ang encoder na ang:
      - pipili ng schedule (asul na AM/PM), Next > Next > SAVE APPOINTMENT > Save
      - magbabayad (GCash o LandBank)
-   Pagkatapos, pindutin ang TAPOS NA sa panel. Babasahin ng program ang Reference # sa
-   Transaction History at ilalagay sa ERP.
-5. Sa POS, i-Save Transaction kapag may Reference # na.
+   Pagkatapos, pindutin ang TAPOS NA sa panel. Itatala ng program sa ERP na tapos na, at
+   lilipat agad sa susunod na applicant. (Hindi na kinukuha ang Reference # at Appointment.)
+5. Sa POS: pagka-Encode, nalilinis agad ang form para sa susunod na customer. Ang in-encode ay
+   nasa "pila ng babayaran" sa ibabaw ng Cash/GCash; pindutin ang Bayad / I-save kapag nagbayad.
 
 
 KAPAG MAY ERROR
 ---------------
 Hindi isinasara ang browser. Lalabas ang panel na may eksaktong error at apat na button:
-  TAPOS NA (mano-mano)   itama sa site at tapusin; kukunin ang Reference # at ilalagay sa ERP
+  TAPOS NA (mano-mano)   itama sa site at tapusin; itatala sa ERP na tapos na
   SUBUKAN ULIT           uulitin ang hakbang (hal. kapag mabagal ang site)
   SUSUNOD NA APPLICANT   mananatiling Error sa ERP; itama sa ERP at i-Encode ulit
   STOP                   ihinto lahat
-Ang TAPOS NA ay kumukuha lang ng Reference # na hindi pa lumilipas ang appointment, kaya hindi
-maitatala ang lumang Reference # ng bumabalik na customer.
 Mga log at screenshot ng error: folder na "logs" (may personal data; huwag i-share).
 
 

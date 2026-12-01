@@ -26,7 +26,7 @@ ARAW-ARAW
 1. I-double-click ang run.command.
 2. Sa POS ng ERP: pindutin ang Encode (o ang Encode sa Registered Clients) at piliin ang Mac na ito.
 3. Sundin ang asul na panel. Sa schedule, ang encoder na ang pipili ng schedule at magbabayad,
-   tapos pipindot ng TAPOS NA. Ilalagay ng program ang Reference # sa ERP.
+   tapos pipindot ng TAPOS NA. Itatala ng program sa ERP na tapos na (hindi na kinukuha ang Reference #).
 
 PRIMEONE TPL ENCODER
 I-double-click ang run-primeone.command. Pareho ang paliwanag sa README.txt (bahaging PRIMEONE).

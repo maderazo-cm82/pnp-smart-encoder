@@ -125,3 +125,10 @@
 - **Bug:** pagkatapos ng Error, in-Edit at in-approve ulit sa Encoders Hub > PNP Auto Encoder, pero hindi tumakbo ang automation hangga't hindi nire-restart ang Smart Encoder.
 - **Sanhi:** tinatandaan ng program ang mga applicant na na-proseso na sa session (para hindi umikot sa error), gamit ang ID lang. Kaya nilalaktawan ang parehong applicant kahit in-approve ulit.
 - **Ayos:** kasama na ang oras ng approval sa tinatandaan (`handled_key`). Ang bagong approval ay ipoproseso ulit; ang parehong approval ay nilalaktawan pa rin. Walang binago sa ERP (tama ang Edit at approve sa server). Test: `tests/test_reapprove.py`.
+
+## POS AT PNP: walang Reference #, pila ng babayaran (2026-12-01, bersyon 2026.12.1.2)
+- Desisyon ni Christian: hindi na kailangan sa ERP ang **Reference # at Appointment**. Inalis sa Encoders Hub > PNP Auto Encoder, sa POS at sa Registered Clients.
+- **Smart Encoder:** sa TAPOS NA (pati TAPOS NA mano-mano), itinatala na lang na tapos (stage APPOINTMENT_SAVED, "Tapos na"); hindi na binabasa ang Transaction History, kaya mas mabilis lumipat sa susunod.
+- **POS:** pagka-Encode, nalilinis agad ang form para sa susunod na customer. Ang in-encode ay lumilipat sa **pila ng babayaran** sa Counter Payment (sa ibabaw ng Cash/GCash), may live na status.
+  - **Bayad / I-save:** ibinabalik sa form ang customer (itinatabi muna ang tina-type na bagong customer), binubuksan ang kumpirmasyon, itinatala ang transaction at ini-link sa PNP draft, tapos ibinabalik ang naitabing form. Kapag Cancel, nananatili sa pila.
+  - Nawawala sa pila kapag bayad na at tapos na sa PC. Naka-save sa browser ng POS (inaalis pagkalipas ng 2 araw). Ang "×" ay nag-aalis lang sa listahan, hindi sa PNP record.

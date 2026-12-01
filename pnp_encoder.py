@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.1.1"
+VERSION = "2026.12.1.2"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -1528,8 +1528,8 @@ class Encoder:
             'Napili na ang Purpose at Police Station. <b>Ikaw na ang bahala</b>:<br>'
             '1. Pumili ng schedule (asul na AM/PM)<br>2. Next → Next → SAVE APPOINTMENT → Save<br>'
             '3. Payment (GCash / LandBank)<br>'
-            'Pagkatapos ng lahat, pindutin ang <b>TAPOS NA</b> para maitala ang Reference # '
-            'sa ERP at lumipat sa susunod na applicant.</div>'))
+            'Pagkatapos ng lahat, pindutin ang <b>TAPOS NA</b> para maitala sa ERP na tapos na '
+            'at lumipat sa susunod na applicant.</div>'))
         a = self.own_chrome_loop(page, rec, f"manual{rec.row}", "Ikaw na: schedule → payment", html,
                                  [{"id": "done", "label": "TAPOS NA", "color": "#1a7f37"},
                                   {"id": "reject", "label": "HUWAG ITULOY", "color": "#C00000"},
@@ -1703,7 +1703,7 @@ class Encoder:
                 f'<b>ERROR sa {where}:</b><br>{esc(msg)}</div>'
                 '<div style="font-size:12px;margin-bottom:6px">Hindi isinara ang browser. Pumili:<br>'
                 '• <b>Itama mismo sa site</b>, ituloy nang mano-mano hanggang matapos, tapos pindutin ang '
-                '<b>TAPOS NA</b> (kukunin ang Reference # at ilalagay sa ERP).<br>'
+                '<b>TAPOS NA</b> (itatala sa ERP na tapos na).<br>'
                 '• <b>SUBUKAN ULIT</b>: uulitin ng program ang hakbang na ito (hal. kapag mabagal lang ang site). '
                 'Tandaan: data galing ERP ulit ang ilalagay.<br>'
                 '• Kung mali ang data sa ERP: pindutin ang <b>SUSUNOD</b>, itama sa ERP, at i-Encode ulit.</div>')
@@ -1717,33 +1717,16 @@ class Encoder:
         return a
 
     def finish_from_transactions(self, page, rec: Record, note: str = ""):
-        """Binabasa ang Transaction History at itinatala sa ERP ang Reference #."""
-        tx = None
-        try:
-            if "/viewTransaction" not in page.url:
-                page.goto(f"{BASE}/viewTransaction", wait_until="domcontentloaded")
-            if "/signin" in page.url or page.locator("input[type=password]:visible").count():
-                # Na-logout (hal. nag-login ang encoder sa sariling Chrome): mag-login ulit
-                self.log(rec, "Transaction", "na-logout; magla-login ulit")
-                self.login(page, rec)
-                page.goto(f"{BASE}/viewTransaction", wait_until="domcontentloaded")
-            self.click_ok(page, timeout=1)
-            txs = current_transactions(parse_transactions(page.inner_text("body")), datetime.now(PH_TZ).date())
-            tx = txs[0] if txs else None
-        except Exception as e:
-            self.log(rec, "Transaction", "hindi mabasa", str(e))
-        vals = {"Encoder": self.encoder, "Approved At": datetime.now(PH_TZ).strftime("%Y-%m-%d %H:%M"),
-                "Remarks / Error": note}
-        if tx:
-            vals.update({"Status": "Appointment Saved", "Appointment Date": tx["appointment"],
-                         "Reference #": tx["reference"], "Amount To Pay": tx["amount"],
-                         "Payment Status": tx["status"] or "PENDING"})
-            self.log(rec, "Appointment", "OK", f"{tx['reference']} {tx['appointment']}")
-        else:
-            vals["Remarks / Error"] = (note + "; walang bagong Reference # (appointment ngayon o sa hinaharap) "
-                                               "sa Transaction History").strip("; ")
-        self.book.write(rec, **vals)
-        return tx
+        """TAPOS NA: itinatala sa ERP na tapos na ang encode. Hindi na binabasa ang Reference # at Appointment
+        (desisyon 2026-12-01: hindi na ito kailangan sa ERP), kaya agad nakakalipat sa susunod na applicant."""
+        self.log(rec, "Appointment", "TAPOS NA", note or "pinindot ng encoder")
+        self.book.write(rec, **{
+            "Status": "Appointment Saved",
+            "Encoder": self.encoder,
+            "Approved At": datetime.now(PH_TZ).strftime("%Y-%m-%d %H:%M"),
+            "Remarks / Error": note,
+        })
+        return None
 
     def process(self, browser, rec: Record):
         problems = validate(rec)
