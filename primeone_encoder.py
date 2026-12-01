@@ -24,6 +24,7 @@ from pnp_encoder import PANEL_JS, PANEL_LOGO, VERSION, esc, http_json, load_conf
 SITE = "https://primeone.com.ph"
 POLL_SECONDS = 4
 AUTH_CODE_WAIT_SECONDS = 180
+IDLE_CLOSE_SECONDS = 60  # isinasara ang browser kapag wala nang nakapila nang ganito katagal
 
 
 class StopAll(Exception):
@@ -565,16 +566,23 @@ def main():
 
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
-        ctx = launch(pw, here)
-        if ctx is None:
-            print("[X] Hindi mabuksan ang browser. I-install ang Google Chrome.")
-            return
-        page = ctx.pages[0] if ctx.pages else ctx.new_page()
-        po = PrimeOne(page, log)
+        # Walang browser hangga't walang Encode: bubukas lang ang PrimeOne kapag pinindot ang Encode sa ERP
+        # (TPL POS and Database), tapos diretso sa automation. Isinasara ulit kapag wala nang nakapila.
+        ctx = page = po = None
+        idle_since = None
         waiting = False
+
+        def close_browser():
+            nonlocal ctx, page, po
+            if ctx is not None:
+                try:
+                    ctx.close()
+                except Exception:
+                    pass
+            ctx = page = po = None
+
         try:
             while True:
-                po.ensure_login()
                 try:
                     item, busy = q.claim()
                 except Exception as e:
@@ -582,20 +590,37 @@ def main():
                     time.sleep(POLL_SECONDS * 3)
                     continue
                 if not item:
-                    msg = (f"May ine-encode sa ibang PC ({busy.get('runnerId')}: {busy.get('customerName')})."
-                           if busy else "Walang TPL sa pila. Pindutin ang Encode sa ERP (TPL POS and Database).")
+                    if ctx is not None and idle_since and time.time() - idle_since > IDLE_CLOSE_SECONDS:
+                        close_browser()
+                        log("Isinara ang PrimeOne browser (wala nang nakapila).")
                     if not waiting:
-                        log(msg)
+                        log(f"May ine-encode sa ibang PC ({busy.get('runnerId')}: {busy.get('customerName')})."
+                            if busy else "Naghihintay ng Encode mula sa ERP (TPL POS and Database)...")
                         waiting = True
-                    po.panel("idle", "PrimeOne TPL: naghihintay", esc(msg), [{"id": "stop", "label": "STOP", "color": "#595959"}])
-                    if po.page.evaluate("() => window.__pnpAction") == "stop":
-                        raise StopAll("STOP")
                     time.sleep(POLL_SECONDS)
                     continue
                 waiting = False
+                idle_since = None
+                if ctx is None or page is None or page.is_closed():
+                    close_browser()
+                    ctx = launch(pw, here)
+                    if ctx is None:
+                        q.result(item["id"], "ERROR", "Hindi mabuksan ang browser sa PC na ito (i-install ang Google Chrome).")
+                        log("[X] Hindi mabuksan ang browser. I-install ang Google Chrome.")
+                        time.sleep(POLL_SECONDS * 3)
+                        continue
+                    page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                    po = PrimeOne(page, log)
                 try:
+                    po.ensure_login()
                     process(po, q, item)
-                except StopAll:
+                except StopAll as e:
+                    if "Isinara" in str(e):
+                        # Isinara ng encoder ang browser: hindi ito ie-encode ulit nang kusa (i-Encode ulit sa ERP)
+                        q.result(item["id"], "ERROR", "Isinara ang PrimeOne browser bago matapos; i-Encode ulit.")
+                        log(f"Isinara ang browser: {item.get('customerName', '')}")
+                        close_browser()
+                        continue
                     q.result(item["id"], "QUEUED", "Itinigil ang program; ibinalik sa pila")
                     raise
                 except Exception as e:
@@ -606,15 +631,15 @@ def main():
                     except Exception:
                         pass
                     q.result(item["id"], "ERROR", msg)
+                idle_since = time.time()
         except (StopAll, KeyboardInterrupt) as e:
             print("Itinigil:", e)
         finally:
-            ctx.close()
+            close_browser()
             try:
                 (here / "primeone.lock").unlink()
             except OSError:
                 pass
-
 
 if __name__ == "__main__":
     main()

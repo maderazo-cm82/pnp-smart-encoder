@@ -116,9 +116,12 @@ PRIMEONE TPL ENCODER (run-primeone.bat)
 ---------------------------------------
 Para sa TPL Insurance (primeone.com.ph). ISANG PC lang ang gagamit nito sa isang pagkakataon.
 1. I-double-click ang run-primeone.bat. Sa unang takbo, itatanong ang pangalan ng PC.
-2. Ang ENCODER ang magta-type ng username at password ng PrimeOne, sasagot ng reCAPTCHA at pipindot
-   ng Login. Hindi ito sine-save ng program; naaalala lang ng browser ang login.
-3. Sa ERP: Printing and Insurance Services > TPL POS and Database > pindutin ang Encode ng client.
+2. WALANG browser habang naghihintay. Sa ERP: Printing and Insurance Services > TPL POS and Database >
+   pindutin ang Encode ng client. Saka lang bubukas ang PrimeOne at diretso sa automation.
+3. Kung kailangang mag-login: ang ENCODER ang magta-type ng username at password, sasagot ng reCAPTCHA
+   at pipindot ng Login. Hindi ito sine-save ng program; naaalala ng browser ang login.
+   Isinasara ang browser kapag wala nang nakapila nang 1 minuto. Kapag isinara mo ang browser bago
+   matapos, Error ang itatala sa ERP (i-Encode ulit).
 4. Pupunuin ng program ang Renewal/New Registration form at ikukumpara sa ERP. Sa asul na panel:
      DONE (I submitted)   pagkatapos IKAW ang pumindot ng Submit sa PrimeOne (may bayad sa wallet)
      BACK TO QUEUE        hindi muna ie-encode

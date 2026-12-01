@@ -169,3 +169,8 @@
 - **PNP + PrimeOne sa isang pindot:** `run_primeone` sa config (isang beses itatanong). Kapag true, bubukas ang PrimeOne sa hiwalay na window. Isang PrimeOne window lang bawat PC (`primeone.lock`, ina-update bawat 30s). Mananatili ang run-primeone.bat para sa PC na PrimeOne lang.
 - **Icon ng Chromium:** hindi mapapalitan (icon iyon ng browser mismo). Sa halip, nasa header ng asul na panel ang logo ng Primadz.
 - Test: `tests/test_launcher.py` (Mac .app, isang PrimeOne window). Hindi pa nasusubukan sa totoong Windows (shortcut gamit ang PowerShell).
+
+## PrimeOne: bubukas lang kapag may Encode (2026-12-01, bersyon 2026.12.1.8)
+- Walang browser habang naghihintay ang PrimeOne program. Kapag pinindot ang Encode sa ERP (TPL POS and Database), saka bubukas ang PrimeOne at diretso sa automation (login ng encoder kung kailangan). Isinasara kapag wala nang nakapila nang 60s; bubukas ulit sa susunod na Encode.
+- Kapag isinara ng encoder ang browser bago matapos: Error sa ERP ("i-Encode ulit"), hindi na uulit nang kusa; tuloy ang program. STOP sa panel: hinto ang program, ibinabalik sa pila ang client.
+- Test: `tests/test_primeone_ondemand.py`.
