@@ -132,3 +132,8 @@
 - **POS:** pagka-Encode, nalilinis agad ang form para sa susunod na customer. Ang in-encode ay lumilipat sa **pila ng babayaran** sa Counter Payment (sa ibabaw ng Cash/GCash), may live na status.
   - **Bayad / I-save:** ibinabalik sa form ang customer (itinatabi muna ang tina-type na bagong customer), binubuksan ang kumpirmasyon, itinatala ang transaction at ini-link sa PNP draft, tapos ibinabalik ang naitabing form. Kapag Cancel, nananatili sa pila.
   - Nawawala sa pila kapag bayad na at tapos na sa PC. Naka-save sa browser ng POS (inaalis pagkalipas ng 2 araw). Ang "×" ay nag-aalis lang sa listahan, hindi sa PNP record.
+
+## MAY RECORD NA SA PNP: laging may pause bago i-save (2026-12-01, bersyon 2026.12.1.3)
+- Kapag registered na ang applicant sa pnpclearance.ph: ina-update ang profile gamit ang bagong detalye galing ERP, tapos **laging may pause** ("May record na — in-update, suriin bago i-save") kahit naka-off ang `profile_checkpoint` sa PC. Ang encoder ang pipindot ng **I-SAVE ANG PROFILE**; pagkatapos, tuloy-tuloy na hanggang sa pagpili ng schedule (pause ng encoder).
+- Kapag may field na hindi mapalitan ng program, **ipinapakita ito sa pause** (pula) sa halip na mag-Error at huminto. Puwedeng itama ng encoder sa site bago mag-I-SAVE, o pindutin ang MAY MALI.
+- Bagong applicant: walang pagbabago (may pause lang kung naka-on ang `profile_checkpoint`). Test: `tests/test_record_pause.py`.

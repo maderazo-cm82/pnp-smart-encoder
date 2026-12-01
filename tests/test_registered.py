@@ -27,6 +27,8 @@ def handler(route, request):
     return _h(route, request)
 tf.handler = handler
 
+auto_save_profile_pause = ta.auto_save_profile_pause
+
 
 def run(email):
     tf.CAPTURE.clear()
@@ -37,7 +39,7 @@ def run(email):
     store = pe.ErpStore(f"http://127.0.0.1:{srv.server_port}", te.TOKEN, "Testpass1234!")
     store.claim_supported = False
     rec = store.queue_records()[0]
-    enc = pe.Encoder(store, "T", Path("/tmp/flowtest/logs_reg"), auto_confirm=True)
+    enc = ta.auto_save_profile_pause(pe.Encoder(store, "T", Path("/tmp/flowtest/logs_reg"), auto_confirm=True))
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         b = p.chromium.launch(); enc.process(tf.RoutedBrowser(b), rec); b.close()

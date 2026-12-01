@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.1.2"
+VERSION = "2026.12.1.3"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -1204,7 +1204,8 @@ class Encoder:
         S("#spousequalifier", norm_qualifier(rec.get("Spouse Qualifier")), "Spouse Qualifier", required=False)
 
         # Pagsusuri: basahin ulit ang form at ikumpara sa ERP bago mag-SAVE PROFILE
-        self.verify_profile(page, rec, expect)
+        has_record = bool(getattr(self, "has_record", False))
+        unresolved = self.verify_profile(page, rec, expect, pause_instead=has_record)
 
         # FTJS: ang checkbox ay nagbubukas ng YES/NO — ang encoder ang pipindot ng YES
         ftjs_note = ""
@@ -1232,7 +1233,15 @@ class Encoder:
             self.log(rec, "May record na", f"{len(diffs)} hindi tugma",
                      "; ".join(f"{l}: {o!r}->{n!r}" for l, o, n in diffs)[:400])
             html = html.replace("<b>Approval #3:</b>", diff_html + "<b>Approval #3:</b>", 1)
-        if self.auto and (self.profile_checkpoint or diffs):
+        if unresolved:
+            unresolved_html = ('<div style="background:#FDE7E9;padding:8px;border-radius:6px;margin-bottom:6px;color:#8A1C1C">'
+                               '<b>Hindi mapalitan ng program ang mga ito.</b> Itama mismo sa site bago pindutin ang I-SAVE, '
+                               'o pindutin ang MAY MALI at itama sa ERP:<br>'
+                               + "<br>".join(f"{esc(l)}: nasa site <b>{esc(g)}</b>, sa ERP <b>{esc(e)}</b>" for l, g, e in unresolved)
+                               + '</div>')
+            diff_html = unresolved_html + diff_html
+        # Laging may pause kapag may record na (kahit naka-off ang profile_checkpoint): ang encoder ang pipili ng I-SAVE
+        if self.auto and (self.profile_checkpoint or diffs or has_record):
             cp_keys = ["Sex", "Civil Status", "Birth Date", "PWD ID Number", "PWD Category",
                        "First Time Job Seeker", "Nationality", "Birth Place", "House No/Building/Street",
                        "Province", "City/Municipality", "Barangay", "Mobile Number", "Height (cm)",
@@ -1241,10 +1250,15 @@ class Encoder:
                        "Mother's Surname", "Spouse Given Name", "Spouse Surname"]
             cp_html = self.summary_html(rec, cp_keys, note=ftjs_note + diff_html + (
                 '<div style="background:#FFF2CC;padding:8px;border-radius:6px;margin-bottom:6px">'
-                '<b>CHECKPOINT: PROFILE</b><br>Napunan na at nasuri ng program ang form (tugma sa ERP). '
-                'Tingnan ang form sa site. Kung tama, pindutin ang <b>I-SAVE ANG PROFILE</b>.<br>'
+                '<b>CHECKPOINT: PROFILE</b><br>'
+                + ('May record na sa pnpclearance.ph; <b>in-update ng program gamit ang bagong detalye galing ERP</b>. '
+                   if has_record else 'Napunan na at nasuri ng program ang form. ')
+                + 'Tingnan ang form sa site. Kung tama, pindutin ang <b>I-SAVE ANG PROFILE</b>; '
+                'tuloy-tuloy na ang program hanggang sa pagpili ng schedule.<br>'
                 'Puwede mo ring itama mismo sa site bago pindutin.</div>'))
-            title = ("May record na — HINDI TUGMA sa ERP" if diffs else "Profile — suriin bago i-save")
+            title = ("May record na — HINDI TUGMA sa ERP" if (diffs or unresolved)
+                     else "May record na — in-update, suriin bago i-save" if has_record
+                     else "Profile — suriin bago i-save")
             a = self.wait_for(page, lambda: False, f"profcp{rec.row}", title, cp_html,
                               [{"id": "save", "label": "I-SAVE ANG PROFILE", "color": "#1a7f37"},
                                {"id": "reject", "label": "MAY MALI (huwag i-save)", "color": "#C00000"},
@@ -1374,9 +1388,9 @@ class Encoder:
         if got[-10:] != digits:  # fallback: ilagay nang direkta
             page.evaluate(SET_INPUT_JS, [sel, "0" + digits])
 
-    def verify_profile(self, page, rec: Record, expect):
-        """Ikinukumpara ang laman ng form sa data ng ERP. Isang beses inaayos;
-        kapag mali pa rin, HINDI isi-save ang profile."""
+    def verify_profile(self, page, rec: Record, expect, pause_instead: bool = False):
+        """Ikinukumpara ang laman ng form sa data ng ERP. Isang beses inaayos; kapag mali pa rin, HINDI isi-save
+        ang profile. Kapag may record na (pause_instead), ibinabalik ang listahan para makita ng encoder sa pause."""
         def mismatches():
             out = []
             for sel, label, kind, exp in expect:
@@ -1409,8 +1423,12 @@ class Encoder:
             bad = mismatches()
         if bad:
             detail = "; ".join(f'{l}: ERP="{e}" pero site="{g}"' for _, l, _, e, g in bad)
+            if pause_instead:
+                self.log(rec, "Profile check", f"{len(bad)} hindi tugma (ipapakita sa pause)", detail[:300])
+                return [(l, g, e) for _, l, _, e, g in bad]
             raise ValueError(f"Hindi tugma ang form sa ERP (hindi in-save): {detail}"[:480])
         self.log(rec, "Profile check", "OK", f"{len(expect)} field ang tugma sa ERP")
+        return []
 
     # ==================================================================
     # STEP 4: Appointment
@@ -1741,6 +1759,7 @@ class Encoder:
         page = ctx.new_page()
         page.set_default_timeout(30000)
         step = rec.status
+        self.has_record = False
         t0 = time.time()
         self._t_last = t0
         try:
@@ -1748,7 +1767,8 @@ class Encoder:
             try:
                 if step in ("Pending", "Ready", ""):
                     if self.is_registered(page, rec):
-                        # Registered na: walang bagong account; ia-update ang profile
+                        # Registered na: walang bagong account; ia-update ang profile (laging may pause bago i-save)
+                        self.has_record = True
                         self.book.write(rec, **{"Status": "Account Created", "Encoder": self.encoder,
                                                  "Remarks / Error": "Registered na sa pnpclearance.ph; in-update ang profile",
                                                  "Approved At": datetime.now(PH_TZ).strftime("%Y-%m-%d %H:%M")})

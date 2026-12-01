@@ -23,6 +23,17 @@ tf.PROFILE = tf.PROFILE.replace(
 tf.PROFILE = tf.PROFILE.replace("</script></body></html>",
     "</script><button type=submit onclick=\"event.preventDefault(); fetch('/click?b=saveprofile'); cap('profile','/profile',100)\">Save Profile</button></body></html>")
 _orig_appt = tf.appointment_html
+
+def auto_save_profile_pause(enc):
+    """Sa test: sinasagot ng 'I-SAVE ANG PROFILE' ang pause ng may record na (laging may pause mula 2026.12.1.3)."""
+    orig = enc.wait_for
+    def wf(page, done, key, title, html, buttons, poll=0.5):
+        if key.startswith("profcp"):
+            return "save"
+        return orig(page, done, key, title, html, buttons, poll)
+    enc.wait_for = wf
+    return enc
+
 def appt():
     h = _orig_appt().replace(
         "const iv=setInterval(()=>{{ if(steps>=2 && document.getElementById('pnp-enc-panel')) {{ clearInterval(iv); cap('appointment','/viewTransaction',1500); }} }},300);".replace("{{", "{").replace("}}", "}"), "")
@@ -47,7 +58,7 @@ def main():
     store = pe.ErpStore(f"http://127.0.0.1:{srv.server_port}", te.TOKEN, "Testpass1234!")
     store.claim_supported = False
     rec = store.records()[0]
-    enc = pe.Encoder(store, "AUTO TESTER", Path("/tmp/flowtest/logs_auto"), auto_confirm=True)
+    enc = auto_save_profile_pause(pe.Encoder(store, "AUTO TESTER", Path("/tmp/flowtest/logs_auto"), auto_confirm=True))
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         b = p.chromium.launch()

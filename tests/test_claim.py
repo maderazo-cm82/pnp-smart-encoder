@@ -7,6 +7,7 @@ import test_auto  # noqa: F401  (inaayos ang mock pages para sa auto mode)
 import test_flow as tf
 import test_erp as te
 import pnp_encoder as pe
+import test_auto as ta
 
 LOG = []
 
@@ -53,7 +54,7 @@ def run(with_claim):
     srv = HTTPServer(("127.0.0.1", 0), make_handler(with_claim))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     store = pe.ErpStore(f"http://127.0.0.1:{srv.server_port}", te.TOKEN, "Testpass1234!", runner_id="PC-TEST")
-    enc = pe.Encoder(store, "T", Path("/tmp/flowtest/logs_claim"), auto_confirm=True)
+    enc = ta.auto_save_profile_pause(pe.Encoder(store, "T", Path("/tmp/flowtest/logs_claim"), auto_confirm=True))
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         b = p.chromium.launch(); rb = tf.RoutedBrowser(b)

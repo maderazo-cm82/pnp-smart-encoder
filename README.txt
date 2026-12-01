@@ -62,8 +62,10 @@ Mga log at screenshot ng error: folder na "logs" (may personal data; huwag i-sha
 
 MGA CHECKPOINT
 --------------
-- MAY RECORD NA: kapag registered na ang applicant at may laman ang profile sa site na iba sa
-  ERP, hihinto bago mag-SAVE PROFILE at ipapakita ang "Field | Dati (site) | Bago (ERP)".
+- MAY RECORD NA: kapag registered na ang applicant, ina-update ng program ang profile gamit ang
+  bagong detalye galing ERP at LAGING hihinto bago mag-SAVE PROFILE (kahit naka-off ang
+  profile_checkpoint). Ipinapakita ang "Field | Dati (site) | Bago (ERP)" at ang mga field na hindi
+  mapalitan ng program. Pagkapindot ng I-SAVE, tuloy-tuloy hanggang sa pagpili ng schedule.
     I-SAVE ANG PROFILE  papalitan ng galing ERP
     MAY MALI            hindi isi-save; itama sa ERP at i-Encode ulit
 - PAGSUSURI BAGO MAG-SAVE PROFILE: binubura ang lumang laman na wala sa ERP at ikinukumpara
