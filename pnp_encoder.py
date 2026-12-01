@@ -14,6 +14,7 @@ from __future__ import annotations
 import csv
 import re
 import sys
+import threading
 import time
 import traceback
 from dataclasses import dataclass, field
@@ -21,7 +22,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.1.5"
+VERSION = "2026.12.1.6"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -50,6 +51,11 @@ SLOT_START = {"AM": (8, 0), "PM": (13, 0)}
 SLOW_MO = 0  # ms sa pagitan ng bawat galaw ng browser (config: "slow_mo")
 
 SLOT_LABEL = {"AM": "8:00 AM to 12:00 PM", "PM": "1:00 PM to 5:00 PM"}
+
+
+# Sabay-sabay na encode (isang Chromium window bawat applicant): STOP sa isang window = STOP sa lahat
+STOP_EVENT = threading.Event()
+LOG_LOCK = threading.Lock()
 
 
 class StopAll(Exception):
@@ -427,14 +433,15 @@ class ErpStore:
         self.claim_supported: bool | None = None
         self._row = 0
 
-    def records(self) -> list[Record]:
+    def records(self, exclude: list | None = None) -> list[Record]:
         """Claim mode (maraming PC): isang applicant lang ang kinukuha at naka-lock sa PC na ito.
+        exclude: mga applicant na bukas na sa ibang window ng PC na ito (sabay-sabay na encode).
         Kung luma pa ang ERP (walang /claim), babalik sa queue mode."""
         if self.claim_supported is not False:
             try:
                 data = http_json("POST", f"{self.base}/api/pnp-runner/claim", self.token, {
                     "runnerId": self.runner_id, "erpUser": self.erp_user, "branch": self.branch, "days": 14,
-                    "includeErrors": bool(self.include_errors)})
+                    "includeErrors": bool(self.include_errors), "excludeIds": list(exclude or [])})
                 self.claim_supported = True
                 item = data.get("item")
                 if not item:
@@ -730,13 +737,14 @@ class Encoder:
         if getattr(self, "_t_last", None) is not None:
             detail = f"{detail} (+{time.time() - self._t_last:.1f}s)".strip()
         self._t_last = time.time()
-        new = not self.log_path.exists()
-        with open(self.log_path, "a", newline="", encoding="utf-8-sig") as f:
-            w = csv.writer(f)
-            if new:
-                w.writerow(["Time", "Row", "Email", "Step", "Result", "Detail", "Encoder"])
-            w.writerow([datetime.now(PH_TZ).strftime("%Y-%m-%d %H:%M:%S"), rec.row,
-                        rec.get("Email"), step, result, detail, self.encoder])
+        with LOG_LOCK:
+            new = not self.log_path.exists()
+            with open(self.log_path, "a", newline="", encoding="utf-8-sig") as f:
+                w = csv.writer(f)
+                if new:
+                    w.writerow(["Time", "Row", "Email", "Step", "Result", "Detail", "Encoder"])
+                w.writerow([datetime.now(PH_TZ).strftime("%Y-%m-%d %H:%M:%S"), rec.row,
+                            rec.get("Email"), step, result, detail, self.encoder])
         print(f"[row {rec.row}] {step}: {result} {detail}")
 
     # ---------- panel / approvals ----------
@@ -760,11 +768,14 @@ class Encoder:
             if hasattr(self.book, "heartbeat") and time.time() - last_hb > 30:
                 self.book.heartbeat(self.encoder, busy=True)
                 last_hb = time.time()
+            if STOP_EVENT.is_set():
+                raise StopAll("STOP (pinindot sa isang window)")
             if page.is_closed():
                 raise StopAll("Isinara ang browser")
             self.panel(page, key, title, html, buttons)
             a = self.take_action(page)
             if a == "stop":
+                STOP_EVENT.set()
                 raise StopAll("Pinindot ang STOP")
             if a:
                 return a
@@ -777,8 +788,8 @@ class Encoder:
 
     def std_buttons(self, extra=None):
         b = list(extra or [])
-        b.append({"id": "reject", "label": "REJECT (laktawan)", "color": "#C00000"})
-        b.append({"id": "stop", "label": "STOP lahat", "color": "#595959"})
+        b.append({"id": "reject", "label": "REJECT (skip)", "color": "#C00000"})
+        b.append({"id": "stop", "label": "STOP ALL", "color": "#595959"})
         return b
 
     def summary_html(self, rec: Record, keys: list[str], note: str = "") -> str:
@@ -845,12 +856,15 @@ class Encoder:
                 '<div style="margin-top:8px;color:#2E7D32">Auto mode: naka-approve na sa ERP, '
                 'kaya ang program na ang magki-click ng lahat.</div>')
         self.panel(page, f"auto{rec.row}{step}", "PNP Auto Encoder — AUTO", html,
-                   [{"id": "stop", "label": "STOP lahat", "color": "#595959"}])
+                   [{"id": "stop", "label": "STOP ALL", "color": "#595959"}])
 
     def check_stop(self, page):
+        if STOP_EVENT.is_set():
+            raise StopAll("STOP (pinindot sa isang window)")
         if page.is_closed():
             raise StopAll("Isinara ang browser")
         if self.take_action(page) == "stop":
+            STOP_EVENT.set()
             raise StopAll("Pinindot ang STOP")
 
     def page_errors(self, page) -> str:
@@ -965,7 +979,7 @@ class Encoder:
         else:
             a = self.wait_for(page, lambda: "/signin" in page.url, f"reg{rec.row}",
                               "Registration — Approval #1 at #2", html,
-                              self.std_buttons([{"id": "has_account", "label": "May account na", "color": "#7F6000"}]))
+                              self.std_buttons([{"id": "has_account", "label": "ALREADY HAS ACCOUNT", "color": "#7F6000"}]))
         if a == "reject":
             raise Rejected("Registration")
         if a == "has_account":
@@ -1268,8 +1282,8 @@ class Encoder:
             html = html.replace("<b>Approval #3:</b>", diff_html + "<b>Approval #3:</b>", 1)
         if unresolved:
             unresolved_html = ('<div style="background:#FDE7E9;padding:8px;border-radius:6px;margin-bottom:6px;color:#8A1C1C">'
-                               '<b>Hindi mapalitan ng program ang mga ito.</b> Itama mismo sa site bago pindutin ang I-SAVE, '
-                               'o pindutin ang MAY MALI at itama sa ERP:<br>'
+                               '<b>Hindi mapalitan ng program ang mga ito.</b> Itama mismo sa site bago pindutin ang SAVE PROFILE, '
+                               'o pindutin ang WRONG DATA at itama sa ERP:<br>'
                                + "<br>".join(f"{esc(l)}: nasa site <b>{esc(g)}</b>, sa ERP <b>{esc(e)}</b>" for l, g, e in unresolved)
                                + '</div>')
             diff_html = unresolved_html + diff_html
@@ -1278,7 +1292,7 @@ class Encoder:
             diff_html = ('<div style="background:#FDE7E9;padding:8px;border-radius:6px;margin-bottom:6px;color:#8A1C1C">'
                          '<b>Hindi mapili ng program, IKAW ang pumili sa site:</b><br>'
                          + "<br>".join(f"{esc(f)}: {esc(r)}" for f, r in site_fix)
-                         + '<br>Piliin ang tamang laman sa site, tapos pindutin ang <b>I-SAVE ANG PROFILE</b>. '
+                         + '<br>Piliin ang tamang laman sa site, tapos pindutin ang <b>SAVE PROFILE</b>. '
                          'Itatama rin ng program ang ERP para hindi na mag-error sa susunod.</div>') + diff_html
         # Laging may pause kapag may record na (kahit naka-off ang profile_checkpoint): ang encoder ang pipili ng I-SAVE
         if self.auto and (self.profile_checkpoint or diffs or has_record or site_fix):
@@ -1293,17 +1307,46 @@ class Encoder:
                 '<b>CHECKPOINT: PROFILE</b><br>'
                 + ('May record na sa pnpclearance.ph; <b>in-update ng program gamit ang bagong detalye galing ERP</b>. '
                    if has_record else 'Napunan na at nasuri ng program ang form. ')
-                + 'Tingnan ang form sa site. Kung tama, pindutin ang <b>I-SAVE ANG PROFILE</b>; '
+                + 'Tingnan ang form sa site. Kung tama, pindutin ang <b>SAVE PROFILE</b>; '
                 'tuloy-tuloy na ang program hanggang sa pagpili ng schedule.<br>'
                 'Puwede mo ring itama mismo sa site bago pindutin.</div>'))
             title = ("Piliin sa site ang address / birth place" if site_fix
                      else "May record na — HINDI TUGMA sa ERP" if (diffs or unresolved)
                      else "May record na — in-update, suriin bago i-save" if has_record
                      else "Profile — suriin bago i-save")
-            a = self.wait_for(page, lambda: False, f"profcp{rec.row}", title, cp_html,
-                              [{"id": "save", "label": "I-SAVE ANG PROFILE", "color": "#1a7f37"},
-                               {"id": "reject", "label": "MAY MALI (huwag i-save)", "color": "#C00000"},
-                               {"id": "stop", "label": "STOP lahat", "color": "#595959"}])
+            cp_buttons = [{"id": "save", "label": "SAVE PROFILE", "color": "#1a7f37"},
+                          {"id": "reject", "label": "WRONG DATA (don't save)", "color": "#C00000"},
+                          {"id": "stop", "label": "STOP ALL", "color": "#595959"}]
+            if has_record:
+                # Mali pa rin ang lumang account (hal. spelling) at walang alternate account:
+                # gumawa ng BAGONG account gamit ang alternate email (parehong details galing ERP)
+                suggestion = alt_email_for(rec.get("Email"), rec.birthdate) or ""
+                cp_html += ('<div style="background:#EDE7F6;padding:8px;border-radius:6px;margin-top:6px">'
+                            '<b>Mali ang lumang account (hal. spelling)?</b> Ilagay ang alternate email at pindutin ang '
+                            '<b>RE-ENCODE (new account)</b>: gagawa ng bagong account sa pnpclearance.ph gamit ang '
+                            'details sa ERP, at ise-save ang email sa ERP.<br>'
+                            f'<input id="pnp-alt-email" value="{esc(suggestion)}" '
+                            'style="width:100%;margin-top:4px;padding:6px;border:1px solid #7E57C2;border-radius:6px;'
+                            'font-family:monospace" onclick="event.stopPropagation()"></div>')
+                cp_buttons.insert(2, {"id": "reencode", "label": "RE-ENCODE (new account)", "color": "#5E35B1"})
+            attempt = 0
+            while True:
+                a = self.wait_for(page, lambda: False, f"profcp{rec.row}" + (f"-{attempt}" if attempt else ""),
+                                  title, cp_html, cp_buttons)
+                attempt += 1
+                if a != "reencode":
+                    break
+                new_email = (page.evaluate("() => (document.getElementById('pnp-alt-email') || {}).value || ''")
+                             or "").strip().lower()
+                problem = ("Ilagay ang alternate email." if not new_email else
+                           "Mali ang format ng email." if not re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$", new_email) else
+                           "Dapat iba sa kasalukuyang email." if new_email == rec.get("Email").lower() else "")
+                if problem:
+                    cp_html = re.sub(r'<div id="reenc-err".*?</div>', "", cp_html) + \
+                        f'<div id="reenc-err" style="color:#C00000;font-weight:bold">{esc(problem)}</div>'
+                    continue
+                self.reencode_new_account(page, rec, new_email)
+                return self.profile(page, rec)
             if a == "stop":
                 raise StopAll()
             if a == "reject":
@@ -1393,8 +1436,8 @@ class Encoder:
                        for l, o, n in diffs)
         return ('<div style="background:#FCE4D6;padding:8px;border-radius:6px;margin-bottom:6px">'
                 '<b>MAY RECORD NA sa pnpclearance.ph — HINDI TUGMA sa ERP</b><br>'
-                'Papalitan ng galing ERP kapag pinindot ang I-SAVE. Kung ang dati ang tama, '
-                'pindutin ang MAY MALI at itama muna sa ERP.'
+                'Papalitan ng galing ERP kapag pinindot ang SAVE PROFILE. Kung ang dati ang tama, '
+                'pindutin ang WRONG DATA at itama muna sa ERP.'
                 '<table style="width:100%;border-collapse:collapse;margin-top:4px;font-size:12px">'
                 '<tr style="background:#f4cbb3"><th align=left>Field</th><th align=left>Dati (site)</th>'
                 f'<th align=left>Bago (ERP)</th></tr>{rows}</table></div>')
@@ -1430,6 +1473,30 @@ class Encoder:
         got = re.sub(r"\D", "", loc.input_value())
         if got[-10:] != digits:  # fallback: ilagay nang direkta
             page.evaluate(SET_INPUT_JS, [sel, "0" + digits])
+
+    def reencode_new_account(self, page, rec: Record, new_email: str):
+        """RE-ENCODE: bagong account sa pnpclearance.ph gamit ang alternate email at ang parehong details galing
+        ERP. Ise-save sa ERP ang bagong email. Kapag may account na pala sa email na iyon, iyon ang gagamitin."""
+        old_email = rec.get("Email")
+        self.log(rec, "Re-encode", "bagong account", f"{old_email} -> {new_email}")
+        rec.data["Email"] = new_email
+        self.has_record = False
+        try:
+            page.context.clear_cookies()
+        except Exception:
+            pass
+        if self.is_registered(page, rec):
+            self.has_record = True  # may account na sa alternate email: ia-update ito
+        else:
+            self.register(page, rec)
+            self.login(page, rec)
+        fix = getattr(self.book, "correct_profile", None)
+        if fix:
+            ok, msg = fix(rec, {"email": new_email})
+            self.log(rec, "ERP", "na-save ang alternate email" if ok else "hindi na-save ang email", msg or new_email)
+        self.book.write(rec, **{"Status": "Account Created", "Encoder": self.encoder,
+                                 "Remarks / Error": f"RE-ENCODE: bagong account {new_email} (dati {old_email})",
+                                 "Approved At": datetime.now(PH_TZ).strftime("%Y-%m-%d %H:%M")})
 
     def send_site_corrections(self, page, rec: Record, site_fix):
         """Binabasa ang pinili ng encoder sa site at itinatama sa ERP (address / birth place)."""
@@ -1585,7 +1652,7 @@ class Encoder:
         done_html = (f'<div>Reference #: <b style="font-size:16px">{esc(tx["reference"])}</b><br>'
                      f'Appointment: {esc(tx["appointment"])}<br>Amount: ₱{esc(tx["amount"])}<br><br>'
                      '<b>Ang pagbabayad (LandBank/GCash) ay gagawin ng tao.</b> '
-                     'Pindutin ang TULOY para sa susunod na applicant.</div>')
+                     'Pindutin ang CONTINUE para sa susunod na applicant.</div>')
         if self.payment_checkpoint:
             self.payment_step(page, rec, tx)
             return
@@ -1594,14 +1661,14 @@ class Encoder:
             time.sleep(2)
             return
         a = self.wait_for(page, lambda: False, f"done{rec.row}", "TAPOS — Appointment Saved", done_html,
-                          [{"id": "next", "label": "TULOY", "color": "#1a7f37"},
-                           {"id": "stop", "label": "STOP lahat", "color": "#595959"}])
+                          [{"id": "next", "label": "CONTINUE", "color": "#1a7f37"},
+                           {"id": "stop", "label": "STOP ALL", "color": "#595959"}])
         if a == "stop":
             raise StopAll()
 
     def encoder_handles_rest(self, page, rec: Record):
         """PAUSE: napili na ang Purpose at Police Station. Mula SCHEDULE hanggang PAYMENT,
-        ang ENCODER na ang gagawa. Pagkatapos, pipindutin niya ang TAPOS NA."""
+        ang ENCODER na ang gagawa. Pagkatapos, pipindutin niya ang DONE."""
         self.log(rec, "Appointment", "PAUSE", "encoder na ang bahala sa schedule hanggang payment")
         html = self.summary_html(rec, ["Purpose", "Police Station"], note=(
             '<div style="background:#FFF2CC;padding:8px;border-radius:6px;margin-bottom:6px">'
@@ -1609,12 +1676,12 @@ class Encoder:
             'Napili na ang Purpose at Police Station. <b>Ikaw na ang bahala</b>:<br>'
             '1. Pumili ng schedule (asul na AM/PM)<br>2. Next → Next → SAVE APPOINTMENT → Save<br>'
             '3. Payment (GCash / LandBank)<br>'
-            'Pagkatapos ng lahat, pindutin ang <b>TAPOS NA</b> para maitala sa ERP na tapos na '
+            'Pagkatapos ng lahat, pindutin ang <b>DONE</b> para maitala sa ERP na tapos na '
             'at lumipat sa susunod na applicant.</div>'))
         a = self.own_chrome_loop(page, rec, f"manual{rec.row}", "Ikaw na: schedule → payment", html,
-                                 [{"id": "done", "label": "TAPOS NA", "color": "#1a7f37"},
-                                  {"id": "reject", "label": "HUWAG ITULOY", "color": "#C00000"},
-                                  {"id": "stop", "label": "STOP lahat", "color": "#595959"}])
+                                 [{"id": "done", "label": "DONE", "color": "#1a7f37"},
+                                  {"id": "reject", "label": "CANCEL", "color": "#C00000"},
+                                  {"id": "stop", "label": "STOP ALL", "color": "#595959"}])
         if a == "stop":
             raise StopAll()
         if a == "reject":
@@ -1622,9 +1689,9 @@ class Encoder:
         self.finish_from_transactions(page, rec)
 
     CHROME_BUTTONS = [
-        {"id": "chrome", "label": "BUKSAN SA SARILING CHROME (LandBank)", "color": "#11998e"},
-        {"id": "cp_email", "label": "Kopyahin ang EMAIL", "color": "#2F5597"},
-        {"id": "cp_pass", "label": "Kopyahin ang PASSWORD", "color": "#2F5597"},
+        {"id": "chrome", "label": "OPEN IN MY CHROME (LandBank)", "color": "#11998e"},
+        {"id": "cp_email", "label": "COPY EMAIL", "color": "#2F5597"},
+        {"id": "cp_pass", "label": "COPY PASSWORD", "color": "#2F5597"},
     ]
 
     def own_chrome_loop(self, page, rec: Record, key: str, title: str, html: str, buttons: list) -> str:
@@ -1632,9 +1699,9 @@ class Encoder:
         Chrome at kopyahin ang email/password. Bumabalik lang kapag ibang button ang pinindot."""
         hint = ('<div style="background:#E2EFDA;padding:8px;border-radius:6px;margin-top:6px;font-size:12px">'
                 '<b>LandBank?</b> Hinaharang ng LandBank ang browser ng program. Pindutin ang '
-                '<b>BUKSAN SA SARILING CHROME</b>, mag-login (gamitin ang mga button na Kopyahin), '
+                '<b>OPEN IN MY CHROME</b>, mag-login (gamitin ang mga button na COPY), '
                 'tapos Transaction History → Pay → LandBank. Pagkabayad, bumalik dito at pindutin ang '
-                '<b>TAPOS NA</b>.</div>')
+                '<b>DONE</b>.</div>')
         msg, n = "", 0
         while True:
             body = html + hint + (f'<div style="color:#1a7f37;font-weight:bold;margin-top:6px">{msg}</div>' if msg else "")
@@ -1662,8 +1729,8 @@ class Encoder:
     def payment_step(self, page, rec: Record, tx: dict):
         info = (f'<div>Reference #: <b style="font-size:16px">{esc(tx["reference"])}</b><br>'
                 f'Appointment: {esc(tx["appointment"])}<br>Amount: <b>₱{esc(tx["amount"])}</b></div>')
-        stop_btn = {"id": "stop", "label": "STOP lahat", "color": "#595959"}
-        skip_btn = {"id": "skip", "label": "LAKTAWAN (bayaran mamaya)", "color": "#7F6000"}
+        stop_btn = {"id": "stop", "label": "STOP ALL", "color": "#595959"}
+        skip_btn = {"id": "skip", "label": "SKIP (pay later)", "color": "#7F6000"}
         self.log(rec, "Payment", "Checkpoint", tx["reference"])
 
         # 1) Checkpoint: ang ENCODER ang pipili ng paraan ng bayad
@@ -1691,9 +1758,9 @@ class Encoder:
                     f'<b>{method} QR:</b> i-scan gamit ang cellphone at bayaran.') if qr_ok else
                    f'<span style="color:#C00000"><b>Hindi kusang nabuksan ang {method} QR.</b></span> '
                    f'{esc(note)}<br>Ituloy nang mano-mano sa site.')
-                + '<br>Pagkatapos magbayad, pindutin ang <b>TAPOS NA ANG BAYAD</b>.</div>')
+                + '<br>Pagkatapos magbayad, pindutin ang <b>PAYMENT DONE</b>.</div>')
         a = self.wait_for(page, lambda: False, f"payqr{rec.row}", f"Payment — {method}", html,
-                          [{"id": "paid", "label": "TAPOS NA ANG BAYAD", "color": "#1a7f37"}, skip_btn, stop_btn])
+                          [{"id": "paid", "label": "PAYMENT DONE", "color": "#1a7f37"}, skip_btn, stop_btn])
         if a == "stop":
             raise StopAll()
         if a == "paid":
@@ -1784,15 +1851,15 @@ class Encoder:
                 f'<b>ERROR sa {where}:</b><br>{esc(msg)}</div>'
                 '<div style="font-size:12px;margin-bottom:6px">Hindi isinara ang browser. Pumili:<br>'
                 '• <b>Itama mismo sa site</b>, ituloy nang mano-mano hanggang matapos, tapos pindutin ang '
-                '<b>TAPOS NA</b> (itatala sa ERP na tapos na).<br>'
-                '• <b>SUBUKAN ULIT</b>: uulitin ng program ang hakbang na ito (hal. kapag mabagal lang ang site). '
+                '<b>DONE</b> (itatala sa ERP na tapos na).<br>'
+                '• <b>RETRY</b>: uulitin ng program ang hakbang na ito (hal. kapag mabagal lang ang site). '
                 'Tandaan: data galing ERP ulit ang ilalagay.<br>'
-                '• Kung mali ang data sa ERP: pindutin ang <b>SUSUNOD</b>, itama sa ERP, at i-Encode ulit.</div>')
+                '• Kung mali ang data sa ERP: pindutin ang <b>NEXT APPLICANT</b>, itama sa ERP, at i-Encode ulit.</div>')
         a = self.own_chrome_loop(page, rec, f"err{rec.row}", "May ERROR — hindi isinara", html,
-                          [{"id": "manual", "label": "TAPOS NA (mano-mano)", "color": "#1a7f37"},
-                           {"id": "retry", "label": "SUBUKAN ULIT", "color": "#2F5597"},
-                           {"id": "next", "label": "SUSUNOD NA APPLICANT", "color": "#7F6000"},
-                           {"id": "stop", "label": "STOP lahat", "color": "#595959"}])
+                          [{"id": "manual", "label": "DONE (manual)", "color": "#1a7f37"},
+                           {"id": "retry", "label": "RETRY", "color": "#2F5597"},
+                           {"id": "next", "label": "NEXT APPLICANT", "color": "#7F6000"},
+                           {"id": "stop", "label": "STOP ALL", "color": "#595959"}])
         if a == "stop":
             raise StopAll()
         return a
@@ -1911,6 +1978,98 @@ class Encoder:
                 self.book.release(rec)
 
 
+def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc, name: str):
+    """Isang thread at Chromium window bawat applicant (hanggang max_par). Bawat thread ay may sariling
+    Playwright at Encoder. Ang pagsara ng isang window ay para lang sa applicant na iyon; ang STOP ay para sa lahat."""
+    from playwright.sync_api import sync_playwright
+    lock = threading.Lock()
+    active: dict = {}          # erp_id -> Thread
+    free_slots = list(range(max_par))
+
+    def worker(rec, slot):
+        erp_id = rec.data.get("_erp_id")
+        try:
+            with sync_playwright() as wpw:
+                b = launch_browser(wpw, slot)
+                if b is None:
+                    print("[X] Hindi mabuksan ang browser para sa", rec.get("Email"))
+                    store.release(rec)
+                    return
+                try:
+                    make_enc().process(b, rec)
+                finally:
+                    try:
+                        b.close()
+                    except Exception:
+                        pass
+        except StopAll as e:
+            if "Isinara" not in str(e):
+                STOP_EVENT.set()
+            print(f"[{rec.get('Email')}] Itinigil: {e}")
+        except Exception as e:
+            print(f"[!] May error sa window ni {rec.get('Email')}: {e}")
+            traceback.print_exc()
+        finally:
+            with lock:
+                active.pop(erp_id, None)
+                free_slots.append(slot)
+                free_slots.sort()
+
+    pending = list(queue)
+    waiting_msg = False
+    try:
+        while not STOP_EVENT.is_set():
+            started = False
+            for rec in pending:
+                erp_id = rec.data.get("_erp_id")
+                with lock:
+                    if erp_id in active:
+                        continue  # bukas na sa ibang window ng PC na ito
+                key = handled_key(rec)
+                if key in handled:
+                    store.release(rec)
+                    continue
+                with lock:
+                    if not free_slots:
+                        store.release(rec)
+                        continue
+                    slot = free_slots.pop(0)
+                    handled.add(key)
+                    t = threading.Thread(target=worker, args=(rec, slot), daemon=True, name=f"encode-{slot}")
+                    active[erp_id] = t
+                t.start()
+                started = True
+                waiting_msg = False
+            pending = []
+            with lock:
+                busy, ids = len(active), list(active)
+            if busy < max_par:
+                try:
+                    pending = [r for r in store.records(exclude=ids) if r.status in RESUMABLE]
+                except Exception as e:
+                    print("Hindi makuha ang listahan (susubukan ulit):", e)
+            if pending:
+                continue
+            if not watch and busy == 0:
+                break
+            if not waiting_msg and busy == 0:
+                print(f"Naghihintay ng applicant mula sa POS (bawat {watch or 3}s). Ctrl+C para huminto.")
+                waiting_msg = True
+            store.heartbeat(name, busy=busy > 0)
+            for _ in range(max(1, watch or 3) * 5):
+                if STOP_EVENT.is_set():
+                    break
+                time.sleep(0.2)
+    except KeyboardInterrupt:
+        STOP_EVENT.set()
+        print("Itinigil (Ctrl+C)")
+    finally:
+        with lock:
+            threads = list(active.values())
+        for t in threads:
+            t.join(timeout=20)
+
+
 LAYOUT = {"side_by_side": False}  # pinupunan sa main() mula sa config
 
 
@@ -1934,12 +2093,14 @@ def screen_size() -> tuple[int, int]:
     return 1920, 1032
 
 
-def half_window_args(side: str) -> list[str]:
-    """--window-position/--window-size para sa kaliwa o kanang kalahati ng screen."""
+def half_window_args(side: str, slot: int = 0) -> list[str]:
+    """--window-position/--window-size para sa kaliwa o kanang kalahati ng screen.
+    slot: pang-ilang sabay na window (bahagyang inuusog para makita ang bawat isa)."""
     w, h = screen_size()
     half = w // 2
-    x = 0 if side == "left" else half
-    return [f"--window-position={x},0", f"--window-size={half},{h}"]
+    off = 40 * max(0, slot)
+    x = (0 if side == "left" else half) + off
+    return [f"--window-position={x},{off}", f"--window-size={max(600, half - off)},{max(500, h - off)}"]
 
 
 def _browser_channels():
@@ -1990,7 +2151,7 @@ def copy_to_clipboard(text: str) -> bool:
     return False
 
 
-def launch_browser(pw):
+def launch_browser(pw, slot: int = 0):
     """Sa Mac, ang naka-install na Google Chrome ang uunahin (may Mac na hindi
     suportado ng Chromium ng Playwright, hal. macOS 13). Sa Windows, Chromium muna.
     Kapag side_by_side: sa KANANG kalahati ng screen lalabas ang automation."""
@@ -1998,7 +2159,7 @@ def launch_browser(pw):
         try:
             kw = {"headless": False, "slow_mo": SLOW_MO}
             if LAYOUT["side_by_side"]:
-                kw["args"] = half_window_args("right")
+                kw["args"] = half_window_args("right", slot)
             if channel:
                 kw["channel"] = channel
             b = pw.chromium.launch(**kw)
@@ -2072,6 +2233,7 @@ def setup_config(here: Path) -> bool:
         "side_by_side": True,
         "open_erp_window": True,
         "include_errors": False,
+        "max_parallel": 3,
     }
     (here / "config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
     print(f"[OK] Nagawa ang config.json sa {here}")
@@ -2264,10 +2426,24 @@ def main():
                   profile_checkpoint=prof_cp, schedule_checkpoint=sched_cp,
                   keep_open_on_error=bool(cfg.get("keep_open_on_error", True)))
     handled: set = set()  # mga na-proseso na sa session na ito (para hindi umikot sa error)
+    # Sabay-sabay na encode: isang Chromium window bawat nakapilang applicant (ERP claim mode lang)
+    max_par = max(1, int(cfg.get("max_parallel", 3) or 1)) if use_erp else 1
     with sync_playwright() as pw:
         erp_ctx = None
         if LAYOUT["side_by_side"] and cfg.get("open_erp_window", True) and cfg.get("erp_url"):
             erp_ctx = open_erp_window(pw, here, cfg["erp_url"])
+        if max_par > 1 and getattr(store, "claim_supported", False):
+            print(f"SABAY-SABAY: hanggang {max_par} window (config: \"max_parallel\"). "
+                  "Ang STOP sa isang window ay STOP sa lahat.")
+
+            def make_enc():
+                return Encoder(store, name, log_dir, auto_confirm=auto, payment_checkpoint=pay_cp,
+                               profile_checkpoint=prof_cp, schedule_checkpoint=sched_cp,
+                               keep_open_on_error=bool(cfg.get("keep_open_on_error", True)))
+
+            run_parallel(store, queue, handled, max_par, watch, make_enc, name)
+            print("Tapos. Na-update ang ERP.")
+            return
         browser = launch_browser(pw)
         if browser is None:
             ask_retry("Hindi mabuksan ang browser. I-install ang Google Chrome "

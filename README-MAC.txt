@@ -5,7 +5,7 @@ Basahin ang README.txt (sa Windows package) para sa buong paliwanag ng mga check
 
 INSTALL (isang beses)
 1. Kung wala pang Python: https://www.python.org/downloads/macos/ (i-install ang .pkg)
-2. I-download ang package: ERP > Operations > Automation Updates > "I-download para sa Mac".
+2. I-download ang package: ERP > Operations > Automation Updates > "Download for Mac".
    I-extract.
 3. I-double-click ang install.command (o i-drag sa Terminal at Enter).
    Mga 2-5 minuto, dahil dina-download ang Chromium.
@@ -26,7 +26,7 @@ ARAW-ARAW
 1. I-double-click ang run.command.
 2. Sa POS ng ERP: pindutin ang Encode (o ang Encode sa Registered Clients) at piliin ang Mac na ito.
 3. Sundin ang asul na panel. Sa schedule, ang encoder na ang pipili ng schedule at magbabayad,
-   tapos pipindot ng TAPOS NA. Itatala ng program sa ERP na tapos na (hindi na kinukuha ang Reference #).
+   tapos pipindot ng DONE. Itatala ng program sa ERP na tapos na (hindi na kinukuha ang Reference #).
 
 PRIMEONE TPL ENCODER
 I-double-click ang run-primeone.command. Pareho ang paliwanag sa README.txt (bahaging PRIMEONE).

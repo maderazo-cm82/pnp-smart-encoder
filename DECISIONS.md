@@ -9,6 +9,7 @@
 - Binabago ang ERP sa **Google AI Studio** gamit ang mga prompt sa `prompts/`, o direktang push ni Claude kapag pinayagan.
 
 ## 2. Mga patakaran (mga napagkasunduan na)
+- **Lahat ng button ay English** (desisyon ni Christian 2026-12-01), sa ERP at sa asul na panel ng Chromium. Ang bagong button ay laging English (hal. DONE, RETRY, SAVE PROFILE, Pay / Save, Approve, Delete). Puwedeng Tagalog ang paliwanag sa paligid nito.
 - Password ng PNP account: **universal password ng office, nakalagay na sa program** (`OFFICE_PNP_PASSWORD` sa `pnp_encoder.py`, desisyon ni Christian 2026-11-29; dati ay nasa `config.json` lang). Hindi na ito itinatanong sa setup; ginagamit din ito kapag kulang o mali ang password sa `config.json`. Dahil dito, nasa private repo at sa mga ZIP sa ERP ang password. Email: galing sa ERP.
 - Mga default: Height 169, Weight 60, Fair, Senior High School Graduate, Others, Roman Catholic, Blood Type Unknown, FILIPINO, Purpose General.
 - Police Station: Cabuyao → Cabuyao PS; San Pablo → San Pablo City PS.
@@ -154,3 +155,11 @@
 - **Problema:** ang Encode sa PC ni Jerson ay lumabas sa PC ni Melisa.
 - **Sanhi:** may patakaran ang ERP na kapag walang heartbeat ang napiling PC nang mahigit 2 minuto, puwede nang kunin ng ibang PC sa parehong branch. Nagpapadala lang ng heartbeat ang program habang naghihintay, kaya puwedeng magmukhang offline ang PC habang abala sa isang applicant.
 - **Ayos:** (1) ERP: ang PC lang na pinili ang puwedeng kumuha; wala nang awtomatikong paglipat (kung offline ang PC, maghihintay; i-Encode ulit at pumili ng ibang PC kung kailangan). (2) Smart Encoder 2026.12.1.5: nagpapadala ng heartbeat bawat 30s sa hiwalay na thread, kahit abala.
+
+## Sabay-sabay na encode at English na button (2026-12-01, bersyon 2026.12.1.6)
+- **Sabay-sabay na Chromium window:** kapag maraming nakapila para sa isang PC, isang window bawat applicant (hanggang `max_parallel`, default 3; 1 = isa-isa). Bawat window ay may sariling thread, Playwright at Encoder; habang naka-pause ang isa (schedule/bayad), tuloy ang iba.
+  - ERP: ang claim ay may `excludeIds` (ang mga bukas na sa PC), para iba-ibang applicant ang bawat window. Test: `src/server/pnpClaimExclude.test.ts`.
+  - STOP / STOP ALL sa isang window ay humihinto sa lahat (`STOP_EVENT`); ang pagsara ng isang window ay para lang sa applicant na iyon. Thread-safe ang log. Test: `tests/test_parallel.py` (2 window na sabay na naka-pause, parehong natapos).
+  - Hindi sabay-sabay ang PrimeOne (isang session lang ang puwede).
+- **English na button:** Chromium panel (DONE, DONE (manual), RETRY, NEXT APPLICANT, STOP ALL, SAVE PROFILE, WRONG DATA (don't save), OPEN IN MY CHROME, COPY EMAIL/PASSWORD, PAYMENT DONE, SKIP (pay later), CONTINUE, CANCEL, REJECT (skip); PrimeOne: DONE (I submitted), BACK TO QUEUE, ERROR (send to ERP), OK (NEXT)) at ERP (Pay / Save, ✓ Paid, Approve, Undo, Remove lock, Delete, View, Close, Cancel, Confirm & Encode, Retry Encode, Refresh, Download for Windows/Mac, Print, Save row, Remove, Stop, Encode again).
+- **RE-ENCODE (new account):** sa pause ng profile ng may record na, may input box (may mungkahing alternate email) at button na RE-ENCODE (new account). Gagawa ng bagong account sa pnpclearance.ph gamit ang parehong details galing ERP (kapag may account na pala sa email na iyon, iyon ang ia-update), ise-save ang email sa ERP (`/api/pnp-runner/profile-correction` na may `email`), at tuloy hanggang sa schedule. Test: `tests/test_reencode.py`.

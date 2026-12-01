@@ -5,7 +5,7 @@ Kinukuha sa ERP (TPL POS and Database > Encode) ang TPL na naka-pila, isa-isa, a
 Renewal / New Registration form ng PrimeOne.
 
 HINDI kailanman pinipindot ng program ang Submit: may bayad ito sa wallet. Ang encoder ang
-susuri at pipindot ng Submit, tapos TAPOS NA sa asul na panel. Babasahin ng program ang AUTH CODE
+susuri at pipindot ng Submit, tapos DONE sa asul na panel. Babasahin ng program ang AUTH CODE
 sa listahan ng Issuance at ibabalik sa ERP (para sa print ng COC).
 
 Takbo:  run-primeone.bat (Windows) o run-primeone.command (Mac)
@@ -432,15 +432,15 @@ def process(po: PrimeOne, q: TplQueue, item: dict):
     warn = ("<div style='background:#FFF4CE;padding:6px;margin:6px 0;border-radius:6px'><b>Hindi napunan:</b><br>"
             + "<br>".join(esc(x) for x in problems) + "</div>") if problems else ""
     buttons = [
-        {"id": "submitted", "label": "TAPOS NA (na-Submit ko na)", "color": "#2E7D32"},
-        {"id": "requeue", "label": "IBALIK SA PILA", "color": "#1F3864"},
-        {"id": "error", "label": "MAY MALI (Error sa ERP)", "color": "#C00000"},
+        {"id": "submitted", "label": "DONE (I submitted)", "color": "#2E7D32"},
+        {"id": "requeue", "label": "BACK TO QUEUE", "color": "#1F3864"},
+        {"id": "error", "label": "ERROR (send to ERP)", "color": "#C00000"},
         {"id": "stop", "label": "STOP", "color": "#595959"},
     ]
     html = (f"<b>{esc(name)}</b><br>{warn}"
             "Suriin ang form, lalo na ang <b>MV File #</b> (kapag wala ito sa LTO, Error 604 pagkatapos ng Submit). "
             "Kapag tama, <b>ikaw ang pipindot ng Submit</b> sa PrimeOne "
-            "(may bayad sa wallet). Pagkatapos, pindutin ang <b>TAPOS NA</b>.<hr>" + summary_html(item))
+            "(may bayad sa wallet). Pagkatapos, pindutin ang <b>DONE</b>.<hr>" + summary_html(item))
     action = po.wait_action(f"form-{item['id']}", "PrimeOne TPL: suriin at i-Submit", html, buttons)
     if action == "requeue":
         q.result(item["id"], "QUEUED", "Ibinalik sa pila ng encoder")
@@ -463,7 +463,7 @@ def process(po: PrimeOne, q: TplQueue, item: dict):
             f"<p>{esc(ERROR_HELP.get(n['code'], 'Tingnan ang detalye sa PrimeOne.'))}</p>"
             "<p>Naitala na ito sa ERP bilang <b>Error</b>. Itama ang detalye sa ERP (Details) at pindutin ulit ang Encode. "
             "Alamin din sa PrimeOne kung nabawasan ang wallet o nagamit ang COC.</p>",
-            [{"id": "ok", "label": "NABASA KO (susunod)", "color": "#1F3864"},
+            [{"id": "ok", "label": "OK (NEXT)", "color": "#1F3864"},
              {"id": "stop", "label": "STOP", "color": "#595959"}])
         return
     if row and row.get("authCode"):

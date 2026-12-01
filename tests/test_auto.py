@@ -25,7 +25,7 @@ tf.PROFILE = tf.PROFILE.replace("</script></body></html>",
 _orig_appt = tf.appointment_html
 
 def auto_save_profile_pause(enc):
-    """Sa test: sinasagot ng 'I-SAVE ANG PROFILE' ang pause ng may record na (laging may pause mula 2026.12.1.3)."""
+    """Sa test: sinasagot ng 'SAVE PROFILE' ang pause ng may record na (laging may pause mula 2026.12.1.3)."""
     orig = enc.wait_for
     def wf(page, done, key, title, html, buttons, poll=0.5):
         if key.startswith("profcp"):

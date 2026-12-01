@@ -15,7 +15,7 @@ def run(answer):
     orig = enc.wait_for
     def wf(page, done, key, title, html, buttons, poll=0.5):
         if key.startswith("profcp"):
-            seen["shown"] = "CHECKPOINT: PROFILE" in html and "I-SAVE" in str(buttons)
+            seen["shown"] = "CHECKPOINT: PROFILE" in html and "SAVE PROFILE" in str(buttons)
             seen["filled_before_cp"] = page.locator("#barangay").input_value() != ""
             return answer
         return orig(page, done, key, title, html, buttons, poll)

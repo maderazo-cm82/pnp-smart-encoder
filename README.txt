@@ -16,7 +16,7 @@ ISANG BESES NA INSTALL (bawat PC)
 ---------------------------------
 1. I-install ang Python 3.11 o mas bago: https://www.python.org/downloads/windows/
    Sa installer, i-check ang "Add python.exe to PATH".
-2. I-download ang package: ERP > Operations > Automation Updates > "I-download para sa Windows".
+2. I-download ang package: ERP > Operations > Automation Updates > "Download for Windows".
    I-extract (hal. sa C:\PNP-Encoder).
 3. I-double-click ang install.bat. Hintaying matapos (dina-download ang Chromium).
 
@@ -44,18 +44,28 @@ ARAW-ARAW NA PAGGAMIT
 4. Sa schedule, HIHINTO ang program ("NAKA-PAUSE ANG AUTOMATION"). Ang encoder na ang:
      - pipili ng schedule (asul na AM/PM), Next > Next > SAVE APPOINTMENT > Save
      - magbabayad (GCash o LandBank)
-   Pagkatapos, pindutin ang TAPOS NA sa panel. Itatala ng program sa ERP na tapos na, at
+   Pagkatapos, pindutin ang DONE sa panel. Itatala ng program sa ERP na tapos na, at
    lilipat agad sa susunod na applicant. (Hindi na kinukuha ang Reference # at Appointment.)
 5. Sa POS: pagka-Encode, nalilinis agad ang form para sa susunod na customer. Ang in-encode ay
-   nasa "pila ng babayaran" sa ibabaw ng Cash/GCash; pindutin ang Bayad / I-save kapag nagbayad.
+   nasa "pila ng babayaran" sa ibabaw ng Cash/GCash; pindutin ang Pay / Save kapag nagbayad.
+
+
+SABAY-SABAY NA ENCODE
+--------------------
+Kapag maraming nakapila para sa PC na ito, magbubukas ang program ng HIWALAY na Chromium window para
+sa bawat isa (hanggang 3; config: "max_parallel"). Habang naka-pause ang isa (hal. schedule o bayad),
+tuloy ang iba. Tingnan ang pangalan/email sa asul na panel ng bawat window.
+  - Ang STOP / STOP ALL sa isang window ay humihinto sa LAHAT.
+  - Ang pagsara ng isang window ay para lang sa applicant na iyon (mananatili sa ERP; i-Encode ulit).
+  - "max_parallel": 1 = isa-isa (dating takbo).
 
 
 KAPAG MAY ERROR
 ---------------
 Hindi isinasara ang browser. Lalabas ang panel na may eksaktong error at apat na button:
-  TAPOS NA (mano-mano)   itama sa site at tapusin; itatala sa ERP na tapos na
-  SUBUKAN ULIT           uulitin ang hakbang (hal. kapag mabagal ang site)
-  SUSUNOD NA APPLICANT   mananatiling Error sa ERP; itama sa ERP at i-Encode ulit
+  DONE (manual)          itama sa site at tapusin; itatala sa ERP na tapos na
+  RETRY                  uulitin ang hakbang (hal. kapag mabagal ang site)
+  NEXT APPLICANT         mananatiling Error sa ERP; itama sa ERP at i-Encode ulit
   STOP                   ihinto lahat
 Mga log at screenshot ng error: folder na "logs" (may personal data; huwag i-share).
 
@@ -66,14 +76,18 @@ MGA CHECKPOINT
   bagong detalye galing ERP at LAGING hihinto bago mag-SAVE PROFILE (kahit naka-off ang
   profile_checkpoint). Ipinapakita ang "Field | Dati (site) | Bago (ERP)" at ang mga field na hindi
   mapalitan ng program. Pagkapindot ng I-SAVE, tuloy-tuloy hanggang sa pagpili ng schedule.
-    I-SAVE ANG PROFILE  papalitan ng galing ERP
-    MAY MALI            hindi isi-save; itama sa ERP at i-Encode ulit
+    SAVE PROFILE        papalitan ng galing ERP
+    WRONG DATA          hindi isi-save; itama sa ERP at i-Encode ulit
 - ALTERNATE EMAIL: bago ang regular na email, sinusubukan muna ang alternate email ng office (pareho
   pero buo ang birth year, hal. delacruz.j95@ -> delacruz.j1995@). Kapag may account doon, iyon ang
   gagamitin. Sa ERP, may pagpipiliang "alternative email" sa Encode para gumawa ng bagong account dito
   (kapag mali ang spelling ng lumang account).
+- RE-ENCODE (new account): kapag may record na pero mali pa rin ang lumang account (hal. spelling) at
+  walang alternate account, sa pause ng profile ay may input box na may alternate email. Pindutin ang
+  RE-ENCODE (new account): gagawa ng bagong account gamit ang parehong details galing ERP, ise-save ang
+  email sa ERP, at tuloy hanggang sa schedule.
 - ADDRESS / BIRTH PLACE NA HINDI MAPILI: hindi na Error. Hihinto ang program ("Piliin sa site ang
-  address / birth place"); piliin ang tama sa site at pindutin ang I-SAVE ANG PROFILE. Itatama rin
+  address / birth place"); piliin ang tama sa site at pindutin ang SAVE PROFILE. Itatama rin
   ng program ang ERP para hindi na mag-error sa susunod.
 - PAGSUSURI BAGO MAG-SAVE PROFILE: binubura ang lumang laman na wala sa ERP at ikinukumpara
   ang buong form. Kapag hindi tugma, hindi isi-save ("Hindi tugma ang form sa ERP: ...").
@@ -83,9 +97,9 @@ MGA CHECKPOINT
 LANDBANK
 --------
 Hinaharang ng LandBank ang browser ng program ("Error 15"). Sa panel, pindutin ang
-BUKSAN SA SARILING CHROME (LandBank), tapos ang Kopyahin ang EMAIL / PASSWORD at i-paste sa
+OPEN IN MY CHROME (LandBank), tapos ang COPY EMAIL / COPY PASSWORD at i-paste sa
 Chrome. Sa Chrome: mag-login > Transaction History > Pay > LandBank > QR. Pagkabayad,
-bumalik sa panel at pindutin ang TAPOS NA. Gumagana ang GCash sa browser ng program.
+bumalik sa panel at pindutin ang DONE. Gumagana ang GCash sa browser ng program.
 
 
 PRIMEONE TPL ENCODER (run-primeone.bat)
@@ -96,11 +110,11 @@ Para sa TPL Insurance (primeone.com.ph). ISANG PC lang ang gagamit nito sa isang
    ng Login. Hindi ito sine-save ng program; naaalala lang ng browser ang login.
 3. Sa ERP: Printing and Insurance Services > TPL POS and Database > pindutin ang Encode ng client.
 4. Pupunuin ng program ang Renewal/New Registration form at ikukumpara sa ERP. Sa asul na panel:
-     TAPOS NA         pagkatapos IKAW ang pumindot ng Submit sa PrimeOne (may bayad sa wallet)
-     IBALIK SA PILA   hindi muna ie-encode
-     MAY MALI         lalabas na Error sa ERP; itama sa Details at i-Encode ulit
+     DONE (I submitted)   pagkatapos IKAW ang pumindot ng Submit sa PrimeOne (may bayad sa wallet)
+     BACK TO QUEUE        hindi muna ie-encode
+     ERROR (send to ERP)  lalabas na Error sa ERP; itama sa Details at i-Encode ulit
    HINDI kailanman pipindot ng Submit ang program.
-5. Pagkatapos ng TAPOS NA, hinihintay ng program ang AUTH CODE at inilalagay sa ERP (para sa print ng COC).
+5. Pagkatapos ng DONE, hinihintay ng program ang AUTH CODE at inilalagay sa ERP (para sa print ng COC).
    Kapag may Error 604 (walang MV File No. sa LTO) o 603 (hindi tugma ang classification), lalabas ito
    sa pulang panel at sa ERP bilang Error.
 
@@ -132,6 +146,7 @@ SETTINGS SA config.json (optional)
   "profile_checkpoint": true   hihinto bago mag-SAVE PROFILE para suriin
   "payment_checkpoint": true   hihinto sa payment para sa encoder
   "keep_open_on_error": true   false = isasara ang browser kapag may error
+  "max_parallel": 3            ilang sabay na Chromium window (1 = isa-isa)
   "auto_update": true          false = huwag mag-auto-update
   "runner_id": "SP-PC1"        pangalan ng PC (dapat iba-iba kada PC)
   "erp_username": "juan"       para hindi na itanong tuwing bubuksan
