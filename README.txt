@@ -68,6 +68,13 @@ MGA CHECKPOINT
   mapalitan ng program. Pagkapindot ng I-SAVE, tuloy-tuloy hanggang sa pagpili ng schedule.
     I-SAVE ANG PROFILE  papalitan ng galing ERP
     MAY MALI            hindi isi-save; itama sa ERP at i-Encode ulit
+- ALTERNATE EMAIL: bago ang regular na email, sinusubukan muna ang alternate email ng office (pareho
+  pero buo ang birth year, hal. delacruz.j95@ -> delacruz.j1995@). Kapag may account doon, iyon ang
+  gagamitin. Sa ERP, may pagpipiliang "alternative email" sa Encode para gumawa ng bagong account dito
+  (kapag mali ang spelling ng lumang account).
+- ADDRESS / BIRTH PLACE NA HINDI MAPILI: hindi na Error. Hihinto ang program ("Piliin sa site ang
+  address / birth place"); piliin ang tama sa site at pindutin ang I-SAVE ANG PROFILE. Itatama rin
+  ng program ang ERP para hindi na mag-error sa susunod.
 - PAGSUSURI BAGO MAG-SAVE PROFILE: binubura ang lumang laman na wala sa ERP at ikinukumpara
   ang buong form. Kapag hindi tugma, hindi isi-save ("Hindi tugma ang form sa ERP: ...").
 - 2FA popup: pinipindot ng program ang "Remind Me Later". Huwag i-on ang 2FA.

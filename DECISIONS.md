@@ -142,3 +142,10 @@
 - Desisyon ni Christian: **ang encoder na ang magta-type ng username at password** ng PrimeOne. Hindi na ito itinatanong o sine-save ng program; binubura ang dating `primeone_username` at `primeone_password` sa `config.json` sa susunod na takbo.
 - Naaalala pa rin ng browser (`primeone-profile/`) ang login, kaya kadalasan isang beses lang mag-login.
 - Inuuna na rin ang naka-install na Google Chrome o Edge (hindi ang Chromium ng Playwright), dahil mas mahirap na reCAPTCHA ang ibinibigay ng Google sa Chromium.
+
+## PNP: alternate email at address na hindi mapili (2026-12-01, bersyon 2026.12.1.5)
+- **Alternate email ng office:** pareho sa regular pero buo ang birth year (`delacruz.j95@primadz.com` → `delacruz.j1995@primadz.com`). Ginagamit ito dati kapag mali ang spelling ng lumang account sa pnpclearance.ph.
+  - **Automation:** inuuna ang alternate email. Kapag may account doon, iyon ang ina-update (nakasulat sa remarks); kapag wala, ang regular (registered → update; wala → bagong account). Test: `tests/test_alt_email.py`.
+  - **ERP:** sa kumpirmasyon ng Encode (POS, Registered Clients, Encoders Hub), may "May record na sa PNP na mali ang spelling? Gumamit ng alternative email" na may mungkahing email (buong taon). Ang napili ang ie-encode bilang bagong account; sa POS, nase-save ito sa `alternativeEmail` ng transaction.
+- **Address / Birth Place na hindi mapili ng program:** hindi na Error. Pause na "Piliin sa site ang address / birth place"; ang encoder ang pipili sa site at pipindot ng I-SAVE. Pagkatapos, ipinapadala ng program sa ERP ang napili (`POST /api/pnp-runner/profile-correction`: province, city, barangay, birthPlace lang; ang runner lang na may hawak ng record; hindi binabago ang approval). Test: `tests/test_address_fix.py`, `src/server/pnpProfileCorrection.test.ts`.
+- **May record na:** in-update ang profile sa site gamit ang detalye galing ERP, at laging may pause bago I-SAVE (mula 2026.12.1.3).

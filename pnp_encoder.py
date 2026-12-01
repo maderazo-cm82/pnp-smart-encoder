@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.1.4"
+VERSION = "2026.12.1.5"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -464,6 +464,15 @@ class ErpStore:
                 self._hb_off = True  # luma pa ang ERP
         except Exception:
             pass
+
+    def correct_profile(self, rec: Record, fields: dict) -> tuple[bool, str]:
+        """Itinatama sa ERP ang address / birth place na pinili ng encoder sa site."""
+        try:
+            http_json("POST", f"{self.base}/api/pnp-runner/profile-correction", self.token,
+                      {"id": rec.data.get("_erp_id"), "runnerId": self.runner_id, "profile": fields})
+            return True, ""
+        except Exception as e:
+            return False, str(e)
 
     def release(self, rec: Record):
         if not self.claim_supported or not rec.data.get("_erp_id"):
@@ -1164,31 +1173,42 @@ class Encoder:
             S("#pwd_category", rec.get("PWD Category"), "PWD Category")
 
         S("#nationality", rec.get("Nationality"), "Nationality")
-        S("#birthplace", rec.get("Birth Place"), "Birth Place")
+        # Birth Place at address: kapag hindi mapili ng program, ang ENCODER ang pipili sa site (pause),
+        # at itatama sa ERP ang napili (hindi na mag-e-error).
+        site_fix: list[tuple[str, str]] = []  # (field, dahilan)
+        try:
+            S("#birthplace", rec.get("Birth Place"), "Birth Place")
+        except ValueError as e:
+            expect[:] = [x for x in expect if x[0] != "#birthplace"]
+            site_fix.append(("Birth Place", str(e)))
         if norm(rec.get("Birth Place")) == "other country":
             page.evaluate(SET_INPUT_JS, ["#birthplaceother", rec.get("Birth Place (Other Country)")])
         T("#houseno", rec.get("House No/Building/Street"), "House No/Building/Street")
 
         # Province -> City -> Barangay (may duplicate na pangalan ng probinsya, hal. MAGUINDANAO)
-        prov, city, brgy = rec.get("Province"), rec.get("City/Municipality"), rec.get("Barangay")
-        values = page.evaluate(OPTION_VALUES_JS, ["#province", prov])
-        if not values:
-            raise ValueError(f'Province: walang "{prov}" sa listahan')
-        found = False
-        for v in values:
-            page.evaluate(SET_BY_VALUE_JS, ["#province", v])
-            try:
-                self.wait_option(page, "#city", city, "City/Municipality", timeout=12)
-                found = True
-                break
-            except ValueError:
-                continue
-        if not found:
-            raise ValueError(f'City/Municipality: walang "{city}" sa {prov}')
-        expect.append(("#province", "Province", "select", prov))
-        S("#city", city, "City/Municipality")
-        self.wait_option(page, "#barangay", brgy, "Barangay")
-        S("#barangay", brgy, "Barangay")
+        try:
+            prov, city, brgy = rec.get("Province"), rec.get("City/Municipality"), rec.get("Barangay")
+            values = page.evaluate(OPTION_VALUES_JS, ["#province", prov])
+            if not values:
+                raise ValueError(f'Province: walang "{prov}" sa listahan')
+            found = False
+            for v in values:
+                page.evaluate(SET_BY_VALUE_JS, ["#province", v])
+                try:
+                    self.wait_option(page, "#city", city, "City/Municipality", timeout=12)
+                    found = True
+                    break
+                except ValueError:
+                    continue
+            if not found:
+                raise ValueError(f'City/Municipality: walang "{city}" sa {prov}')
+            expect.append(("#province", "Province", "select", prov))
+            S("#city", city, "City/Municipality")
+            self.wait_option(page, "#barangay", brgy, "Barangay")
+            S("#barangay", brgy, "Barangay")
+        except ValueError as e:
+            expect[:] = [x for x in expect if x[0] not in ("#province", "#city", "#barangay")]
+            site_fix.append(("Address (Province / City / Barangay)", str(e)))
 
         self.type_mobile(page, "#cellphone", rec.get("Mobile Number"))
         expect.append(("#cellphone", "Mobile Number", "mobile", rec.get("Mobile Number")))
@@ -1253,8 +1273,15 @@ class Encoder:
                                + "<br>".join(f"{esc(l)}: nasa site <b>{esc(g)}</b>, sa ERP <b>{esc(e)}</b>" for l, g, e in unresolved)
                                + '</div>')
             diff_html = unresolved_html + diff_html
+        if site_fix:
+            self.log(rec, "Profile", "hindi mapili ng program", "; ".join(r for _, r in site_fix)[:300])
+            diff_html = ('<div style="background:#FDE7E9;padding:8px;border-radius:6px;margin-bottom:6px;color:#8A1C1C">'
+                         '<b>Hindi mapili ng program, IKAW ang pumili sa site:</b><br>'
+                         + "<br>".join(f"{esc(f)}: {esc(r)}" for f, r in site_fix)
+                         + '<br>Piliin ang tamang laman sa site, tapos pindutin ang <b>I-SAVE ANG PROFILE</b>. '
+                         'Itatama rin ng program ang ERP para hindi na mag-error sa susunod.</div>') + diff_html
         # Laging may pause kapag may record na (kahit naka-off ang profile_checkpoint): ang encoder ang pipili ng I-SAVE
-        if self.auto and (self.profile_checkpoint or diffs or has_record):
+        if self.auto and (self.profile_checkpoint or diffs or has_record or site_fix):
             cp_keys = ["Sex", "Civil Status", "Birth Date", "PWD ID Number", "PWD Category",
                        "First Time Job Seeker", "Nationality", "Birth Place", "House No/Building/Street",
                        "Province", "City/Municipality", "Barangay", "Mobile Number", "Height (cm)",
@@ -1269,7 +1296,8 @@ class Encoder:
                 + 'Tingnan ang form sa site. Kung tama, pindutin ang <b>I-SAVE ANG PROFILE</b>; '
                 'tuloy-tuloy na ang program hanggang sa pagpili ng schedule.<br>'
                 'Puwede mo ring itama mismo sa site bago pindutin.</div>'))
-            title = ("May record na — HINDI TUGMA sa ERP" if (diffs or unresolved)
+            title = ("Piliin sa site ang address / birth place" if site_fix
+                     else "May record na — HINDI TUGMA sa ERP" if (diffs or unresolved)
                      else "May record na — in-update, suriin bago i-save" if has_record
                      else "Profile — suriin bago i-save")
             a = self.wait_for(page, lambda: False, f"profcp{rec.row}", title, cp_html,
@@ -1281,6 +1309,8 @@ class Encoder:
             if a == "reject":
                 raise Rejected("Profile")
             self.log(rec, "Profile checkpoint", "Inaprubahan ng encoder")
+            if site_fix:
+                self.send_site_corrections(page, rec, site_fix)
         if self.auto:
             self.status(page, rec, "Profile", "SAVE PROFILE")
             self.click_visible(page, self.btn(page, r"^\s*save profile\s*$"), 10, "SAVE PROFILE")
@@ -1400,6 +1430,26 @@ class Encoder:
         got = re.sub(r"\D", "", loc.input_value())
         if got[-10:] != digits:  # fallback: ilagay nang direkta
             page.evaluate(SET_INPUT_JS, [sel, "0" + digits])
+
+    def send_site_corrections(self, page, rec: Record, site_fix):
+        """Binabasa ang pinili ng encoder sa site at itinatama sa ERP (address / birth place)."""
+        read = lambda sel: (page.evaluate(self.READ_FIELD_JS, sel) or "").strip()
+        fields = {}
+        if any(f.startswith("Address") for f, _ in site_fix):
+            fields.update({"province": read("#province"), "city": read("#city"), "barangay": read("#barangay")})
+        if any(f == "Birth Place" for f, _ in site_fix):
+            fields["birthPlace"] = read("#birthplace")
+        fields = {k: v for k, v in fields.items() if v}
+        if not fields:
+            return
+        for k, label in (("province", "Province"), ("city", "City/Municipality"), ("barangay", "Barangay"),
+                         ("birthPlace", "Birth Place")):
+            if k in fields:
+                rec.data[label] = fields[k]
+        fix = getattr(self.book, "correct_profile", None)
+        if fix:
+            ok, msg = fix(rec, fields)
+            self.log(rec, "ERP", "naitama ang profile" if ok else "hindi naitama ang profile", msg or str(fields))
 
     def verify_profile(self, page, rec: Record, expect, pause_instead: bool = False):
         """Ikinukumpara ang laman ng form sa data ng ERP. Isang beses inaayos; kapag mali pa rin, HINDI isi-save
