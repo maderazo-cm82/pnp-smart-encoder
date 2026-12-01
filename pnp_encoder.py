@@ -145,6 +145,19 @@ class Record:
 OFFICE_PNP_PASSWORD = "Uni12341234!"
 
 
+def alt_email_for(email: str, birth: date | None) -> str:
+    """Alternate email ng office: pareho sa regular na email pero BUO ang birth year
+    (delacruz.j95@primadz.com -> delacruz.j1995@primadz.com). '' kapag hindi ganito ang anyo ng email
+    (hal. buo na ang taon, o ibang domain)."""
+    m = re.match(r"^(.+?)(\d{2})@(primadz\.com)$", (email or "").strip().lower())
+    if not m or not birth:
+        return ""
+    yyyy = f"{birth.year:04d}"
+    if m.group(2) != yyyy[-2:] or m.group(1).endswith(yyyy[:2]):
+        return ""
+    return f"{m.group(1)}{yyyy}@{m.group(3)}"
+
+
 def password_problems(p: str) -> list[str]:
     return [msg for ok, msg in PW_RULES if not ok(p)]
 
@@ -1766,11 +1779,24 @@ class Encoder:
           while True:  # inuulit kapag pinili ng encoder ang SUBUKAN ULIT
             try:
                 if step in ("Pending", "Ready", ""):
-                    if self.is_registered(page, rec):
+                    # Unahin ang ALTERNATE email (buo ang birth year): dito madalas ang tamang account ng bumabalik na
+                    # customer na may maling spelling sa lumang account. Kapag wala, ang regular na email.
+                    alt = alt_email_for(rec.get("Email"), rec.birthdate)
+                    if alt:
+                        regular = rec.get("Email")
+                        rec.data["Email"] = alt
+                        if self.is_registered(page, rec):
+                            self.log(rec, "Alternate email", "may account", alt)
+                        else:
+                            rec.data["Email"] = regular
+                            alt = ""
+                    if alt or self.is_registered(page, rec):
                         # Registered na: walang bagong account; ia-update ang profile (laging may pause bago i-save)
                         self.has_record = True
                         self.book.write(rec, **{"Status": "Account Created", "Encoder": self.encoder,
-                                                 "Remarks / Error": "Registered na sa pnpclearance.ph; in-update ang profile",
+                                                 "Remarks / Error": ("Registered na sa pnpclearance.ph"
+                                                                     + (f" (alternate email {alt})" if alt else "")
+                                                                     + "; in-update ang profile"),
                                                  "Approved At": datetime.now(PH_TZ).strftime("%Y-%m-%d %H:%M")})
                         step = "Account Created"
                     else:
