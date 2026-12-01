@@ -17,7 +17,7 @@ for mob in ["09123564879", "9123564879"]:
     srv = HTTPServer(("127.0.0.1", 0), te.H); threading.Thread(target=srv.serve_forever, daemon=True).start()
     store = pe.ErpStore(f"http://127.0.0.1:{srv.server_port}", te.TOKEN, "Testpass1234!"); store.claim_supported = False
     rec = store.queue_records()[0]
-    enc = pe.Encoder(store, "T", Path("/tmp/flowtest/logs_m"), auto_confirm=True)
+    enc = ta.auto_save_profile_pause(pe.Encoder(store, "T", Path("/tmp/flowtest/logs_m"), auto_confirm=True))
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         b = p.chromium.launch(); enc.process(tf.RoutedBrowser(b), rec); b.close()

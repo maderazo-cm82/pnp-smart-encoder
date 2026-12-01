@@ -17,7 +17,7 @@ tf.CAPTURE.clear(); te.RESULTS.clear(); ta.CLICKS.clear()
 srv = HTTPServer(("127.0.0.1", 0), te.H); threading.Thread(target=srv.serve_forever, daemon=True).start()
 store = pe.ErpStore(f"http://127.0.0.1:{srv.server_port}", te.TOKEN, "Testpass1234!"); store.claim_supported = False
 rec = store.queue_records()[0]
-enc = pe.Encoder(store, "T", Path("/tmp/flowtest/logs_p"), auto_confirm=True, schedule_checkpoint=True, payment_checkpoint=True)
+enc = ta.auto_save_profile_pause(pe.Encoder(store, "T", Path("/tmp/flowtest/logs_p"), auto_confirm=True, schedule_checkpoint=True, payment_checkpoint=True))
 seen = {}
 orig = enc.wait_for
 def wf(page, done, key, title, html, buttons, poll=0.5):
