@@ -84,9 +84,9 @@ bumalik sa panel at pindutin ang TAPOS NA. Gumagana ang GCash sa browser ng prog
 PRIMEONE TPL ENCODER (run-primeone.bat)
 ---------------------------------------
 Para sa TPL Insurance (primeone.com.ph). ISANG PC lang ang gagamit nito sa isang pagkakataon.
-1. I-double-click ang run-primeone.bat. Sa unang takbo, itatanong ang PrimeOne username at password
-   (ise-save lang sa config.json ng PC na ito) at ang pangalan ng PC.
-2. Ilalagay ng program ang username at password. Ang encoder ang sasagot ng reCAPTCHA at pipindot ng Login.
+1. I-double-click ang run-primeone.bat. Sa unang takbo, itatanong ang pangalan ng PC.
+2. Ang ENCODER ang magta-type ng username at password ng PrimeOne, sasagot ng reCAPTCHA at pipindot
+   ng Login. Hindi ito sine-save ng program; naaalala lang ng browser ang login.
 3. Sa ERP: Printing and Insurance Services > TPL POS and Database > pindutin ang Encode ng client.
 4. Pupunuin ng program ang Renewal/New Registration form at ikukumpara sa ERP. Sa asul na panel:
      TAPOS NA         pagkatapos IKAW ang pumindot ng Submit sa PrimeOne (may bayad sa wallet)

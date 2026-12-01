@@ -137,3 +137,8 @@
 - Kapag registered na ang applicant sa pnpclearance.ph: ina-update ang profile gamit ang bagong detalye galing ERP, tapos **laging may pause** ("May record na — in-update, suriin bago i-save") kahit naka-off ang `profile_checkpoint` sa PC. Ang encoder ang pipindot ng **I-SAVE ANG PROFILE**; pagkatapos, tuloy-tuloy na hanggang sa pagpili ng schedule (pause ng encoder).
 - Kapag may field na hindi mapalitan ng program, **ipinapakita ito sa pause** (pula) sa halip na mag-Error at huminto. Puwedeng itama ng encoder sa site bago mag-I-SAVE, o pindutin ang MAY MALI.
 - Bagong applicant: walang pagbabago (may pause lang kung naka-on ang `profile_checkpoint`). Test: `tests/test_record_pause.py`.
+
+## PRIMEONE: walang automatic na login (2026-12-01, bersyon 2026.12.1.4)
+- Desisyon ni Christian: **ang encoder na ang magta-type ng username at password** ng PrimeOne. Hindi na ito itinatanong o sine-save ng program; binubura ang dating `primeone_username` at `primeone_password` sa `config.json` sa susunod na takbo.
+- Naaalala pa rin ng browser (`primeone-profile/`) ang login, kaya kadalasan isang beses lang mag-login.
+- Inuuna na rin ang naka-install na Google Chrome o Edge (hindi ang Chromium ng Playwright), dahil mas mahirap na reCAPTCHA ang ibinibigay ng Google sa Chromium.

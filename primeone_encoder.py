@@ -12,7 +12,6 @@ Takbo:  run-primeone.bat (Windows) o run-primeone.command (Mac)
 """
 from __future__ import annotations
 
-import getpass
 import json
 import re
 import sys
@@ -211,24 +210,19 @@ class PrimeOne:
     def logged_in(self) -> bool:
         return "/login" not in self.page.url
 
-    def ensure_login(self, username: str, password: str):
+    def ensure_login(self):
+        """Ang ENCODER ang nagta-type ng username at password, sumasagot ng reCAPTCHA at pumipindot ng Login
+        (desisyon 2026-12-01: walang automatic na pag-login). Naaalala ng browser profile ang login."""
         p = self.page
         if "primeone.com.ph" not in p.url:
             p.goto(f"{SITE}/issuance", wait_until="domcontentloaded")
             p.wait_for_timeout(2500)
         if self.logged_in():
             return
-        try:
-            if username and not p.input_value("#login-username"):
-                p.fill("#login-username", username)
-            if password and not p.input_value("#password"):
-                p.fill("#password", password)
-        except Exception:
-            pass
         self.wait_action(
             "login", "PrimeOne: mag-login",
-            "Nailagay na ang username at password.<br><b>Sagutin ang reCAPTCHA</b> (I'm not a robot) at pindutin ang "
-            "<b>Login</b>. Hinihintay ng program na makapasok ka.",
+            "I-type ang <b>username at password</b> ng PrimeOne, sagutin ang <b>reCAPTCHA</b> (I'm not a robot), "
+            "at pindutin ang <b>Login</b>. Hinihintay ng program na makapasok ka.",
             [{"id": "stop", "label": "STOP", "color": "#595959"}],
             done=self.logged_in)
         p.wait_for_timeout(2000)
@@ -490,13 +484,11 @@ def setup_primeone(here: Path, cfg: dict) -> dict:
     if not cfg.get("runner_token"):
         cfg["runner_token"] = input("I-paste ang PNP_RUNNER_TOKEN (galing sa admin): ").strip()
         changed = True
-    if not cfg.get("primeone_username"):
-        print("Ang username at password ng PrimeOne ay ise-save lang sa config.json ng PC na ito.")
-        cfg["primeone_username"] = input("PrimeOne username: ").strip()
-        changed = True
-    if not cfg.get("primeone_password"):
-        cfg["primeone_password"] = getpass.getpass("PrimeOne password (hindi lalabas habang nagta-type): ")
-        changed = True
+    # Hindi na nagse-save ng PrimeOne username/password; binubura ang dating naka-save (2026-12-01)
+    for key in ("primeone_username", "primeone_password"):
+        if key in cfg:
+            del cfg[key]
+            changed = True
     if not cfg.get("primeone_runner_id"):
         base = cfg.get("runner_id") or input("Pangalan ng PC na ito (hal. SP-PC1): ").strip() or "PC"
         cfg["primeone_runner_id"] = f"{base}-TPL"
@@ -554,7 +546,7 @@ def main():
         waiting = False
         try:
             while True:
-                po.ensure_login(cfg.get("primeone_username", ""), cfg.get("primeone_password", ""))
+                po.ensure_login()
                 try:
                     item, busy = q.claim()
                 except Exception as e:

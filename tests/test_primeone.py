@@ -56,6 +56,19 @@ def test_error_notice_604():
     assert po.notice_for_coc(texts, "999") is None
 
 
+def test_no_saved_credentials(tmp_path=None):
+    import tempfile, json
+    here = Path(tempfile.mkdtemp())
+    cfg = {"erp_url": "https://erp.example", "runner_token": "x" * 30, "runner_id": "PC1",
+           "primeone_username": "old", "primeone_password": "secret"}
+    out = po.setup_primeone(here, dict(cfg))
+    assert "primeone_username" not in out and "primeone_password" not in out
+    saved = json.loads((here / "config.json").read_text(encoding="utf-8"))
+    assert "primeone_password" not in saved, "the old saved password is removed from config.json"
+    src = (Path(__file__).resolve().parents[1] / "primeone_encoder.py").read_text(encoding="utf-8")
+    assert "#login-username" not in src and "#password" not in src, "the program never types the login"
+
+
 def test_panel_never_submits():
     src = (Path(__file__).resolve().parents[1] / "primeone_encoder.py").read_text(encoding="utf-8")
     assert 'name="Submit"' not in src and "'Submit'" not in src, "the program must never click Submit"
