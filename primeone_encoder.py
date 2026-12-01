@@ -508,7 +508,9 @@ def setup_primeone(here: Path, cfg: dict) -> dict:
 
 
 def launch(pw, here: Path):
-    for channel in (["chrome", None] if sys.platform == "darwin" else [None, "chrome", "msedge"]):
+    # Google Chrome (o Edge) muna, hindi ang Chromium ng Playwright: mas madalas magbigay ng mahirap na
+    # reCAPTCHA ang Google sa Chromium. Ang encoder pa rin ang sumasagot ng reCAPTCHA.
+    for channel in (["chrome", None] if sys.platform == "darwin" else ["chrome", "msedge", None]):
         try:
             kw = {"headless": False, "no_viewport": True}
             if channel:
