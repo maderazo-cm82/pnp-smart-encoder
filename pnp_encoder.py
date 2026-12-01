@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.11.30.1"
+VERSION = "2026.12.1.1"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -387,7 +387,14 @@ def profile_to_row(item: dict, password: str) -> dict:
         "Reference #": r.get("referenceNumber") or "", "Appointment Date": r.get("appointment") or "",
         "Remarks / Error": r.get("remarks") or "",
         "_erp_id": item.get("id"),
+        "_approved_at": r.get("approvedAt") or "",
     }
+
+
+def handled_key(rec) -> tuple:
+    """Susi ng 'na-proseso na' sa session na ito. Kasama ang oras ng approval: kapag in-Edit at in-approve
+    ulit sa ERP (hal. pagkatapos ng Error), bagong susi ito kaya ipoproseso ulit nang hindi nire-restart."""
+    return (rec.data.get("_erp_id") or rec.row, rec.data.get("_approved_at") or "")
 
 
 class ErpStore:
@@ -2181,7 +2188,7 @@ def main():
             while True:
                 did_work = False
                 for rec in queue:
-                    key = rec.data.get("_erp_id") or rec.row
+                    key = handled_key(rec)
                     if key in handled:
                         if hasattr(store, "release"):
                             store.release(rec)

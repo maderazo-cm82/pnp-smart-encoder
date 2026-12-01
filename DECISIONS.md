@@ -120,3 +120,8 @@
 - Pagkatapos: hinihintay ang AUTH CODE sa listahan ng Issuance (hanggang 3 minuto) at ipinapasa sa ERP. Kapag may notice na **Error 604** (walang MV File No. sa LTO) o **603** (classification), pulang panel sa encoder at **Error** sa ERP na may paliwanag.
 - ERP: dropdown na ng PrimeOne ang Vehicle Type, LTO MV Type (depende sa Vehicle Type) at Body Type; ang contact number ay 11 digits na nagsisimula sa 09.
 - Hindi pa nasusubukan: ang pagpili ng totoong COC at ang Submit (gagawin sa unang totoong customer, kasama ang encoder).
+
+## AYOS: Edit + I-approve sa Encoders Hub (2026-12-01, bersyon 2026.12.1.1)
+- **Bug:** pagkatapos ng Error, in-Edit at in-approve ulit sa Encoders Hub > PNP Auto Encoder, pero hindi tumakbo ang automation hangga't hindi nire-restart ang Smart Encoder.
+- **Sanhi:** tinatandaan ng program ang mga applicant na na-proseso na sa session (para hindi umikot sa error), gamit ang ID lang. Kaya nilalaktawan ang parehong applicant kahit in-approve ulit.
+- **Ayos:** kasama na ang oras ng approval sa tinatandaan (`handled_key`). Ang bagong approval ay ipoproseso ulit; ang parehong approval ay nilalaktawan pa rin. Walang binago sa ERP (tama ang Edit at approve sa server). Test: `tests/test_reapprove.py`.
