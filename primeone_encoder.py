@@ -515,8 +515,35 @@ def launch(pw, here: Path):
     return None
 
 
+def hold_single_instance(here: Path) -> bool:
+    """Isang PrimeOne window lang bawat PC (iisang browser profile). Ang primeone.lock ay ina-update bawat 30s
+    habang bukas; kapag sariwa pa, may bukas nang PrimeOne window."""
+    import threading
+    lock = here / "primeone.lock"
+    try:
+        if lock.exists() and time.time() - lock.stat().st_mtime < 90:
+            return False
+        lock.write_text(str(datetime.now()), encoding="utf-8")
+    except OSError:
+        return True
+
+    def touch():
+        while True:
+            time.sleep(30)
+            try:
+                lock.write_text(str(datetime.now()), encoding="utf-8")
+            except OSError:
+                pass
+    threading.Thread(target=touch, daemon=True).start()
+    return True
+
+
 def main():
     here = Path(__file__).resolve().parent
+    if not hold_single_instance(here):
+        print("Bukas na ang PrimeOne TPL encoder sa ibang window. Isara ito kung gusto mong buksan ulit.")
+        time.sleep(5)
+        return
     cfg = load_config(here)
     print(f"PrimeOne TPL Smart Encoder bersyon {VERSION}")
     self_update(cfg, here, entry="primeone_encoder.py")
@@ -582,6 +609,10 @@ def main():
             print("Itinigil:", e)
         finally:
             ctx.close()
+            try:
+                (here / "primeone.lock").unlink()
+            except OSError:
+                pass
 
 
 if __name__ == "__main__":

@@ -27,6 +27,8 @@ if errorlevel 1 ( echo [X] May error sa pip install. & pause & exit /b 1 )
 echo [3/3] Dina-download ang Chromium browser para sa Playwright...
 .venv\Scripts\python.exe -m playwright install chromium
 if errorlevel 1 ( echo [!] Hindi na-download ang Chromium. Gagamitin ang Google Chrome o Edge kung meron. )
+echo Gumagawa ng "Smart Encoder" sa Desktop (may icon)...
+.venv\Scripts\python.exe -c "import pathlib, pnp_encoder; pnp_encoder.ensure_launcher(pathlib.Path('.').resolve())"
 echo.
-echo [OK] Tapos ang install. Gamitin ang run.bat para magsimula.
+echo [OK] Tapos ang install. I-double-click ang "Smart Encoder" sa Desktop (o ang run.bat) para magsimula.
 pause

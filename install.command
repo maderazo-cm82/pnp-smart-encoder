@@ -42,6 +42,8 @@ else
     exit 1
   fi
 fi
+echo 'Gumagawa ng "Smart Encoder" sa Desktop (may icon)...'
+python -c "import pathlib, pnp_encoder; pnp_encoder.ensure_launcher(pathlib.Path('.').resolve())"
 echo
-echo "[OK] Tapos ang install. I-double-click ang run.command para magsimula."
+echo "[OK] Tapos ang install. I-double-click ang \"Smart Encoder\" sa Desktop (o ang run.command) para magsimula."
 read -n 1 -s -r -p "Pindutin ang anumang key para isara..."

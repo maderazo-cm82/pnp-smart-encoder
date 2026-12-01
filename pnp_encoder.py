@@ -12,6 +12,7 @@ Takbo:  py pnp_encoder.py            (pipili ng Excel file)
 from __future__ import annotations
 
 import csv
+import os
 import re
 import sys
 import threading
@@ -2314,6 +2315,88 @@ def self_update(cfg: dict, here: Path, entry: str = "pnp_encoder.py"):
     sys.exit(subprocess.call([sys.executable, str(here / entry)] + sys.argv[1:]))
 
 
+APP_NAME = "Smart Encoder"
+
+
+def ensure_launcher(here: Path) -> str:
+    """Gumagawa ng "Smart Encoder" sa Desktop na may icon (shortcut sa Windows, .app sa Mac), kung wala pa.
+    Ginagawa ito mismo sa PC (hindi dina-download), kaya walang babala ng Windows/Mac sa pagbukas.
+    Ibinabalik ang path ng ginawa ('' kapag wala o may problema)."""
+    import subprocess
+    home = Path.home()
+    desktop = next((d for d in (home / "Desktop", home / "OneDrive" / "Desktop") if d.is_dir()), None)
+    if desktop is None:
+        return ""
+    try:
+        if sys.platform.startswith("win"):
+            lnk = desktop / f"{APP_NAME}.lnk"
+            if lnk.exists():
+                return str(lnk)
+            ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK);"
+                  "$s.TargetPath=$env:TARGET;$s.WorkingDirectory=$env:WORKDIR;"
+                  "$s.IconLocation=$env:ICON;$s.Description='PNP at TPL Smart Encoder';$s.Save()")
+            env = dict(os.environ, LNK=str(lnk), TARGET=str(here / "run.bat"), WORKDIR=str(here),
+                       ICON=str(here / "assets" / "icon.ico"))
+            subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
+                           env=env, check=True, capture_output=True, timeout=30)
+            return str(lnk)
+        if sys.platform == "darwin":
+            # Alisin ang "downloaded" na marka sa sariling folder ng program (walang "cannot verify" na babala)
+            subprocess.run(["xattr", "-dr", "com.apple.quarantine", str(here)], capture_output=True, timeout=30)
+            app = desktop / f"{APP_NAME}.app"
+            exe = app / "Contents" / "MacOS" / "SmartEncoder"
+            script = (f'#!/bin/bash\nopen -a Terminal "{here / "run.command"}"\n')
+            if exe.exists() and exe.read_text(encoding="utf-8") == script:
+                return str(app)
+            (app / "Contents" / "MacOS").mkdir(parents=True, exist_ok=True)
+            (app / "Contents" / "Resources").mkdir(parents=True, exist_ok=True)
+            exe.write_text(script, encoding="utf-8")
+            exe.chmod(0o755)
+            icns = here / "assets" / "icon.icns"
+            if icns.exists():
+                (app / "Contents" / "Resources" / "icon.icns").write_bytes(icns.read_bytes())
+            (app / "Contents" / "Info.plist").write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>'
+                f"<key>CFBundleName</key><string>{APP_NAME}</string>"
+                "<key>CFBundleIdentifier</key><string>com.primadz.smartencoder</string>"
+                "<key>CFBundleExecutable</key><string>SmartEncoder</string>"
+                "<key>CFBundleIconFile</key><string>icon</string>"
+                "<key>CFBundlePackageType</key><string>APPL</string>"
+                "</dict></plist>\n", encoding="utf-8")
+            subprocess.run(["touch", str(app)], capture_output=True)
+            return str(app)
+    except Exception as e:
+        print(f"[!] Hindi magawa ang {APP_NAME} sa Desktop: {e}")
+    return ""
+
+
+def start_primeone_window(here: Path) -> bool:
+    """Binubuksan ang PrimeOne TPL encoder sa HIWALAY na window (isang pindot para sa dalawang program)."""
+    import subprocess
+    py = sys.executable
+    lock = here / "primeone.lock"
+    try:
+        if lock.exists() and time.time() - lock.stat().st_mtime < 90:
+            print("PrimeOne (TPL): bukas na sa ibang window.")
+            return False
+    except OSError:
+        pass
+    try:
+        if sys.platform.startswith("win"):
+            subprocess.Popen([py, str(here / "primeone_encoder.py")], cwd=str(here),
+                             creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10))
+        elif sys.platform == "darwin":
+            cmd = f"cd '{here}' && '{py}' primeone_encoder.py"
+            subprocess.run(["osascript", "-e", f'tell application "Terminal" to do script "{cmd}"'],
+                           capture_output=True, timeout=30)
+        else:
+            subprocess.Popen([py, str(here / "primeone_encoder.py")], cwd=str(here))
+        return True
+    except Exception as e:
+        print(f"[!] Hindi mabuksan ang PrimeOne window: {e}")
+        return False
+
+
 def main():
     global USE_TK
     here = Path(__file__).resolve().parent
@@ -2324,6 +2407,25 @@ def main():
     cfg = load_config(here)
     print(f"PNP Smart Encoder bersyon {VERSION}")
     self_update(cfg, here)
+    made = ensure_launcher(here)
+    if made:
+        print(f"Desktop: {APP_NAME} ({made})")
+    # Isang pindot: kasama ang PrimeOne (TPL) sa PC na nakatoka rito (isang beses itatanong)
+    if cfg and "run_primeone" not in cfg and sys.stdin and sys.stdin.isatty():
+        try:
+            ans = input("Patakbuhin din ang PrimeOne (TPL) sa PC na ito? Isang PC lang dapat. [y/N]: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            ans = ""
+        cfg["run_primeone"] = ans in ("y", "yes", "o", "oo")
+        try:
+            import json
+            saved = load_config(here)
+            saved["run_primeone"] = cfg["run_primeone"]
+            (here / "config.json").write_text(json.dumps(saved, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+    if cfg.get("run_primeone") and start_primeone_window(here):
+        print("PrimeOne (TPL): binuksan sa hiwalay na window.")
     if not cfg and (here / "config.json").exists() and not xlsx_arg:
         print("[X] May mali sa config.json (tingnan ang mensahe sa itaas). Ayusin ito o burahin para i-setup ulit.")
         return
