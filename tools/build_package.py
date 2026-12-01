@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 COMMON = ["pnp_encoder.py", "primeone_encoder.py", "requirements.txt", "config.example.json",
-          "assets/icon.ico", "assets/icon.icns", "assets/icon.png", "assets/panel-logo.png"]
+          "assets/icon.ico", "assets/icon.icns", "assets/panel-logo.png"]
 PACKAGES = {  # platform: (folder sa loob ng ZIP, mga file)
     "Windows": ("PNP-Encoder", COMMON + ["README.txt", "install.bat", "run.bat", "run-primeone.bat", "find_python.bat"]),
     "Mac": ("PNP-Encoder-Mac", COMMON + ["README-MAC.txt", "install.command", "run.command", "run-primeone.command"]),
