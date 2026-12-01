@@ -2221,6 +2221,17 @@ def main():
         return
     if hasattr(store, "heartbeat"):
         store.heartbeat(name)
+        # "Online" bawat 30s kahit abala sa isang applicant, para hindi magmukhang offline ang PC na ito sa ERP
+        import threading
+
+        def _keep_alive():
+            while True:
+                time.sleep(30)
+                try:
+                    store.heartbeat(name, busy=True)
+                except Exception:
+                    pass
+        threading.Thread(target=_keep_alive, daemon=True, name="erp-heartbeat").start()
     if getattr(store, "claim_supported", False):
         print(f"Claim mode (maraming PC). Runner ID: {store.runner_id}")
     print(f"{len(queue)} applicant ang ipoproseso{' (isa-isa, naka-lock)' if getattr(store, 'claim_supported', False) else ''}.")

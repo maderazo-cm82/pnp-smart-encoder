@@ -149,3 +149,8 @@
   - **ERP:** sa kumpirmasyon ng Encode (POS, Registered Clients, Encoders Hub), may "May record na sa PNP na mali ang spelling? Gumamit ng alternative email" na may mungkahing email (buong taon). Ang napili ang ie-encode bilang bagong account; sa POS, nase-save ito sa `alternativeEmail` ng transaction.
 - **Address / Birth Place na hindi mapili ng program:** hindi na Error. Pause na "Piliin sa site ang address / birth place"; ang encoder ang pipili sa site at pipindot ng I-SAVE. Pagkatapos, ipinapadala ng program sa ERP ang napili (`POST /api/pnp-runner/profile-correction`: province, city, barangay, birthPlace lang; ang runner lang na may hawak ng record; hindi binabago ang approval). Test: `tests/test_address_fix.py`, `src/server/pnpProfileCorrection.test.ts`.
 - **May record na:** in-update ang profile sa site gamit ang detalye galing ERP, at laging may pause bago I-SAVE (mula 2026.12.1.3).
+
+## Encode na napunta sa ibang PC (2026-12-01)
+- **Problema:** ang Encode sa PC ni Jerson ay lumabas sa PC ni Melisa.
+- **Sanhi:** may patakaran ang ERP na kapag walang heartbeat ang napiling PC nang mahigit 2 minuto, puwede nang kunin ng ibang PC sa parehong branch. Nagpapadala lang ng heartbeat ang program habang naghihintay, kaya puwedeng magmukhang offline ang PC habang abala sa isang applicant.
+- **Ayos:** (1) ERP: ang PC lang na pinili ang puwedeng kumuha; wala nang awtomatikong paglipat (kung offline ang PC, maghihintay; i-Encode ulit at pumili ng ibang PC kung kailangan). (2) Smart Encoder 2026.12.1.5: nagpapadala ng heartbeat bawat 30s sa hiwalay na thread, kahit abala.
