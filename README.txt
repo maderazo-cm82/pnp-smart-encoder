@@ -34,6 +34,16 @@ Gagawin nito ang config.json. Ang universal password ng PNP accounts ng office a
 program na; hindi na ito itinatanong.
 
 
+"SMART ENCODER" SA DESKTOP
+-------------------------
+Pagkatapos ng install (o sa unang takbo ng bagong version), may "Smart Encoder" na sa Desktop na may
+logo ng Primadz. I-double-click ito sa halip na ang run.bat. Ginagawa ito mismo ng program sa PC, kaya
+walang babala ng Windows. Sa PC na nakatoka sa TPL, itatanong nang isang beses kung isasabay ang
+PrimeOne: kapag "y", isang pindot lang ay bubukas ang PNP at ang PrimeOne (hiwalay na window).
+Isang PrimeOne window lang bawat PC; kapag bukas na, hindi na magbubukas ng isa pa.
+(Para baguhin ang sagot: sa config.json, "run_primeone": true o false.)
+
+
 ARAW-ARAW NA PAGGAMIT
 ---------------------
 1. I-double-click ang run.bat. Ilagay ang ERP username ng naka-duty kung itatanong.

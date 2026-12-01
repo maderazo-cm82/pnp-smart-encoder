@@ -22,6 +22,12 @@ I-double-click ang run.command. Itatanong ang PNP_RUNNER_TOKEN, branch, pangalan
 username; gagawin nito ang config.json. Ang universal password ng PNP accounts ng office ay nasa
 program na.
 
+"SMART ENCODER" SA DESKTOP
+Pagkatapos ng install (o sa unang takbo ng bagong version), may "Smart Encoder" app na sa Desktop na may
+logo ng Primadz. I-double-click ito. Ginagawa ito mismo ng program sa Mac at inaalis ang "downloaded" na
+marka ng folder, kaya hindi na lalabas ang "cannot verify". Sa Mac na nakatoka sa TPL, itatanong nang
+isang beses kung isasabay ang PrimeOne (bubukas sa hiwalay na Terminal window).
+
 ARAW-ARAW
 1. I-double-click ang run.command.
 2. Sa POS ng ERP: pindutin ang Encode (o ang Encode sa Registered Clients) at piliin ang Mac na ito.

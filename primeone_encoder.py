@@ -19,7 +19,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from pnp_encoder import PANEL_JS, VERSION, esc, http_json, load_config, self_update
+from pnp_encoder import PANEL_JS, PANEL_LOGO, VERSION, esc, http_json, load_config, self_update
 
 SITE = "https://primeone.com.ph"
 POLL_SECONDS = 4
@@ -182,7 +182,8 @@ class PrimeOne:
     # ---- panel ----
     def panel(self, key, title, html, buttons):
         try:
-            self.page.evaluate(PANEL_JS, {"key": key, "title": title, "html": html, "buttons": buttons})
+            self.page.evaluate(PANEL_JS, {"key": key, "title": title, "html": html, "buttons": buttons,
+                                          "logo": PANEL_LOGO})
         except Exception:
             pass
 

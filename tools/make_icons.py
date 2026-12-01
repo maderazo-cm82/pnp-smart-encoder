@@ -1,36 +1,30 @@
-"""Gumagawa ng icon ng Smart Encoder (assets/icon.ico para sa Windows, assets/icon.icns para sa Mac).
-Patakbuhin kapag binago ang disenyo:  python3 tools/make_icons.py"""
+"""Gumagawa ng icon ng Smart Encoder mula sa logo ng Primadz (assets/primadz-logo.png):
+assets/icon.ico (Windows), assets/icon.icns (Mac), assets/icon.png, at assets/panel-logo.png (asul na panel).
+Patakbuhin kapag pinalitan ang logo:  python3 tools/make_icons.py"""
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "assets"
 
 
-def draw(size: int = 1024) -> Image.Image:
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    pad = size // 16
-    d.rounded_rectangle([pad, pad, size - pad, size - pad], radius=size // 5, fill=(31, 56, 100, 255))
-    # check mark + "SE"
-    w = size // 14
-    d.line([(size * 0.27, size * 0.62), (size * 0.42, size * 0.76), (size * 0.74, size * 0.40)],
-           fill=(76, 175, 80, 255), width=w, joint="curve")
-    try:
-        font = ImageFont.truetype("DejaVuSans-Bold.ttf", size // 4)
-    except OSError:
-        font = ImageFont.load_default()
-    d.text((size / 2, size * 0.28), "SE", fill=(255, 255, 255, 255), font=font, anchor="mm")
-    return img
+def square(size: int) -> Image.Image:
+    """Logo na nakagitna sa parisukat na transparent (hindi binabago ang hugis ng logo)."""
+    logo = Image.open(OUT / "primadz-logo.png").convert("RGBA")
+    scale = size / max(logo.size)
+    resized = logo.resize((max(1, round(logo.width * scale)), max(1, round(logo.height * scale))), Image.LANCZOS)
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    canvas.paste(resized, ((size - resized.width) // 2, (size - resized.height) // 2), resized)
+    return canvas
 
 
 def main():
-    OUT.mkdir(exist_ok=True)
-    img = draw()
-    img.save(OUT / "icon.png")
-    img.save(OUT / "icon.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
-    img.save(OUT / "icon.icns")
-    for f in ("icon.png", "icon.ico", "icon.icns"):
+    big = square(1024)
+    big.save(OUT / "icon.png")
+    square(256).save(OUT / "icon.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+    big.save(OUT / "icon.icns")
+    square(64).save(OUT / "panel-logo.png")
+    for f in ("icon.png", "icon.ico", "icon.icns", "panel-logo.png"):
         print(f, (OUT / f).stat().st_size, "bytes")
 
 

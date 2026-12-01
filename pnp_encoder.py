@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.1.6"
+VERSION = "2026.12.1.7"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -620,8 +620,18 @@ PANEL_JS = r"""
     de.style.setProperty('box-sizing', 'border-box', 'important');
   }
   const head = document.createElement('div');
-  head.style.cssText = 'background:#1F3864;color:#fff;padding:10px 12px;font-weight:bold;font-size:15px;cursor:move';
-  head.textContent = args.title;
+  head.style.cssText = 'background:#1F3864;color:#fff;padding:10px 12px;font-weight:bold;font-size:15px;cursor:move;'
+    + 'display:flex;align-items:center;gap:8px';
+  if (args.logo) {
+    const img = document.createElement('img');
+    img.src = args.logo; img.alt = 'Primadz';
+    img.style.cssText = 'width:26px;height:26px;flex:none;border-radius:4px;background:#fff';
+    head.appendChild(img);
+  }
+  const ttl = document.createElement('span');
+  ttl.style.cssText = 'flex:1';
+  ttl.textContent = args.title;
+  head.appendChild(ttl);
   const body = document.createElement('div');
   body.style.cssText = 'padding:10px 12px;line-height:1.45';
   body.innerHTML = args.html;
@@ -644,6 +654,18 @@ PANEL_JS = r"""
   return true;
 }
 """
+
+def _panel_logo() -> str:
+    """Logo ng Primadz para sa asul na panel (data URI; '' kapag wala ang file)."""
+    import base64
+    f = Path(__file__).resolve().parent / "assets" / "panel-logo.png"
+    try:
+        return "data:image/png;base64," + base64.b64encode(f.read_bytes()).decode("ascii")
+    except OSError:
+        return ""
+
+
+PANEL_LOGO = _panel_logo()
 
 SELECT_BY_TEXT_JS = r"""
 ([sel, text]) => {
@@ -751,7 +773,8 @@ class Encoder:
     # ---------- panel / approvals ----------
     def panel(self, page, key, title, html, buttons):
         try:
-            page.evaluate(PANEL_JS, {"key": key, "title": title, "html": html, "buttons": buttons})
+            page.evaluate(PANEL_JS, {"key": key, "title": title, "html": html, "buttons": buttons,
+                                     "logo": PANEL_LOGO})
         except Exception:
             pass  # nagna-navigate pa ang page
 
