@@ -44,14 +44,14 @@ MODAL = """<div class="modal" id="{id}" style="display:block;border:1px solid #0
 HOME = """<!doctype html><html><body>
 """ + MODAL.format(id="m1", title="DATA PRIVACY CONTENT", body="<button onclick=\"this.parentNode.remove()\">I AGREE</button>") + """
 """ + MODAL.format(id="m2", title="ADVISORY", body="<button onclick=\"this.parentNode.remove()\">Close</button>") + """
-<form id="signin"><input name="email" placeholder="sign in email"><input type="password" name="password"><button type="button">SIGN IN</button></form>
+<form id="signin"><input name="email" placeholder="sign in email"><input type="password" name="password"><button type="button" onclick="window.__signclick=1">SIGN IN</button></form>
 <div id="root"></div><template id="tpl"><form><select name="gender"><option value="">-</option><option>MALE</option><option>FEMALE</option></select>
 <select name="civil_status"><option>SINGLE</option><option>MARRIED</option><option>ANNULLED</option></select>
 <select name="birth_date_year"><option>1990</option><option>1991</option></select>
 <select name="birth_date_month"><option value="01">January</option><option value="03">March</option></select>
 <select name="birth_date_day"><option value="01">1</option><option value="07">7</option></select>
 <input name="first_name"><input name="middle_name"><input name="last_name"><input name="mobile"><input name="email">
-<input type="password" id="password"><label><input type="checkbox" name="terms_of_service"
+<input type="password" id="password"><input type="password" id="password_confirmation"><label><input type="checkbox" name="terms_of_service"
  onchange="document.body.insertAdjacentHTML('beforeend', '<div class=modal style=display:block><h4 class=modal-title>TERMS OF SERVICE</h4><button onclick=&quot;this.parentNode.remove()&quot;>AGREE</button></div>')"> Terms</label>
 <button type="button" id="signup">SIGN UP</button></form></template>
 <script>
@@ -66,11 +66,13 @@ setInterval(() => {
   if (ok && !window.__went) { window.__went = 1;
     sessionStorage.setItem('reg', JSON.stringify(['gender','civil_status','birth_date_year','birth_date_month',
       'birth_date_day','first_name','middle_name','last_name','mobile','email'].map(n => [n, f(n)])));
+    sessionStorage.setItem('regpw', document.querySelector('#password').value + '|' + document.querySelector('#password_confirmation').value);
     // pagka-SIGN UP at OTP: modal na Account Activation
     setTimeout(() => document.body.insertAdjacentHTML('beforeend', '<div class="modal" style="display:block"><h4 class="modal-title">Account Activation</h4><p>We sent an ACTIVATION LINK to your EMAIL.</p></div>'), 800); }
   // naka-activate na at inilagay ng program ang email sa Sign In: encoder nagta-type ng password at SIGN IN
-  if (window.__went && !window.__signed && document.querySelector('#signin [name=email]').value) {
-    window.__signed = 1; sessionStorage.setItem('signin', document.querySelector('#signin [name=email]').value);
+  if (window.__went && !window.__signed && window.__signclick) {
+    window.__signed = 1; sessionStorage.setItem('signin', document.querySelector('#signin [name=email]').value
+      + '|' + document.querySelector('#signin [name=password]').value);
     setTimeout(() => location.href = '/profile/', 800); }
 }, 300);
 </script></body></html>"""
@@ -126,13 +128,21 @@ root = Path(tempfile.mkdtemp())
 WEBMAIL = """<!doctype html><html><body><div id="app">
 <form onsubmit="event.preventDefault(); login()"><input type="email" name="email"><input type="password" name="password"><button type="submit">Log in</button></form></div>
 <script>
+// catch-all na mailbox: may email para sa ibang client at para sa client na ito
+const MAILS = [{to: 'other.x88@primadz.com', href: '/wrong/'}, {to: 'delacruz.j90@primadz.com', href: '/email-verification/?success=1'}];
 function login() {
   const u = document.querySelector('[name=email]').value, p = document.querySelector('[name=password]').value;
   fetch('/__mail?u=' + encodeURIComponent(u) + '&p=' + encodeURIComponent(p));
-  document.getElementById('app').innerHTML = '<ul><li>Promo</li><li id="m1" onclick="openMail()">NBI Online Services: Membership Confirmation</li></ul>';
+  showList('');
 }
-function openMail() {
-  document.getElementById('app').innerHTML = '<iframe id="msg" srcdoc="<p>Activation Link</p><a href=&quot;' + location.origin + '/email-verification/?success=1&quot; target=_blank>Activate Account</a>"></iframe>';
+function showList(q) {
+  const rows = MAILS.filter(m => !q || m.to.includes(q));
+  document.getElementById('app').innerHTML = '<input type="search" placeholder="Search mail" onkeydown="if(event.keyCode==13)showList(this.value)"><ul>'
+    + rows.map((m, i) => '<li onclick="openMail(' + MAILS.indexOf(m) + ')">NBI Online Services: Membership Confirmation</li>').join('') + '</ul>';
+}
+function openMail(i) {
+  const m = MAILS[i];
+  document.getElementById('app').innerHTML = '<p>To: ' + m.to + '</p><iframe srcdoc="<p>Activation Link</p><a href=&quot;' + location.origin + m.href + '&quot; target=_blank>Activate Account</a>"></iframe>';
 }
 </script></body></html>"""
 for rel, html in {"index.html": HOME, "profile/index.html": PROFILE, "appointment/index.html": APPT,
@@ -185,6 +195,7 @@ with sync_playwright() as pw:
     branch = page.evaluate("sessionStorage.getItem('branch')")
     bad = page.evaluate("sessionStorage.getItem('bad')")
     signin = page.evaluate("sessionStorage.getItem('signin')")
+    regpw = page.evaluate("sessionStorage.getItem('regpw')")
     b.close()
 srv.shutdown()
 
@@ -202,10 +213,11 @@ assert branch == "SAN PABLO LAGUNA"
 assert any("webmail" in l for l in logs), "webmail opens for the activation link"
 from urllib.parse import parse_qs, urlparse
 ml = parse_qs(urlparse(MAIL_LOGINS[0]).query) if MAIL_LOGINS else {}
-assert ml.get("u") == [FORM["email"]] and ml.get("p") == ["office-pass"], "webmail login: client email + office password"
+assert ml.get("u") == ["all.mail@primadz.com"] and ml.get("p") == ["office-pass"], "webmail login: catch-all + office password"
 assert any("Activate Account" in l for l in logs)
 assert any("Na-activate" in l for l in logs), "activation detected"
-assert signin == FORM["email"], "back on the NBI tab with the client email in Sign In"
+assert signin == FORM["email"] + "|office-pass", "Sign In: client email + office password"
+assert regpw == "office-pass|office-pass", "register password = office password"
 assert bad is None, "walang ibang payment option na pinindot"
 assert [r[1] for r in results] == ["QR_READY", "PAID"], results
 assert any("TERMS" in l for l in logs) and any("DATA PRIVACY" in l for l in logs), "automatic ang mga popup"

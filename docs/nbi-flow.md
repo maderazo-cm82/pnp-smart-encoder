@@ -325,3 +325,9 @@ Mayroon na sa ERP (galing PNP): pangalan, qualifier, gender, civil status, birth
 - **Webmail (activation):** pagkalabas ng "activation link", binubuksan ang `webmail.hostinger.com`, nagla-login gamit ang **email ng client mula sa ERP** at ang **password ng office (pareho sa PNP; desisyon ni Christian 2026-12-02)**, binubuksan ang "Membership Confirmation" at pinipindot ang **Activate Account**. Pagka-activate: balik sa NBI tab na may email na sa Sign In (password ng NBI account: encoder). Kapag may hindi magawa sa webmail, ang encoder ang gagawa sa tab na iyon.
 - Bago bawat webmail login: nililinis ang cookie ng Hostinger (logout sa mailbox ng naunang client).
 - **Bilis:** bukas na ang Google Chrome at naka-load na ang NBI page pagbukas ng Smart Encoder (`"nbi_prewarm": false` para patayin); bagong naka-load na tab pagkatapos ng bawat client.
+
+### 2026.12.2.7 (pagtatama ni Christian)
+- Webmail: ang ila-login ay **all.mail@primadz.com** (catch-all) + password ng office. Hinahanap (search) ang **email ng client mula sa ERP**, binubuksan ang "Membership Confirmation", at ina-activate lang kapag nakasulat doon ang email ng client (kapag iba: balik sa inbox, hanap ulit; pagkatapos ng 5 subok, encoder na).
+- **NBI account password = password ng office:** pinupunan na ng program ang Password at Confirm Password sa register.
+- **Sign In:** pagka-activate, kusang inilalagay ang email ng client at ang password ng office, at pinipindot ang SIGN IN.
+- Hindi na nili-logout ang webmail bawat client (iisang mailbox).

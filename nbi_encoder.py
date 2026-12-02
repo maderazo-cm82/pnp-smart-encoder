@@ -30,6 +30,7 @@ POLL_SECONDS = 6
 IDLE_CLOSE_SECONDS = 120
 LOCK_NAME = "nbi.lock"
 WEBMAIL = "https://webmail.hostinger.com/"
+WEBMAIL_USER = "all.mail@primadz.com"  # catch-all: dito pumapasok ang activation email ng lahat ng client
 ACTIVATION_RE = re.compile(r"ACTIVATION LINK|ACCOUNT ACTIVATION", re.I)
 
 
@@ -388,6 +389,15 @@ class Nbi:
             x = self.set_field(scope, n, k, v)
             if x:
                 problems.append(x)
+        # Password ng NBI account = password ng office (pareho sa Sign In at sa PNP)
+        if self.mail_password:
+            for sel in ("#password", "#password_confirmation"):
+                try:
+                    loc = scope.locator(sel)
+                    if loc.count():
+                        loc.first.fill(self.mail_password)
+                except Exception:
+                    pass
         return problems
 
     def fill_profile(self, form: dict) -> list[str]:
@@ -411,24 +421,23 @@ class Nbi:
     webmail_opened = False
     activated = False
     mail_password = ""  # password ng office (pareho sa PNP); hindi ini-log
+    mail_user = WEBMAIL_USER
     _webmail = None
+    _mail_tries = 0
     _mail_step = ""
     _mail_last = 0.0
 
     def watch_activation(self, email: str):
-        """Pagka-OTP: binubuksan ang webmail (Hostinger), nagla-login gamit ang email ng client (mula sa ERP) at ang
-        password ng office, binubuksan ang "Membership Confirmation" at pinipindot ang Activate Account.
-        Kapag nakita ang /email-verification?success=1: isinasara ang tab na iyon, ibinabalik sa NBI tab, at
-        inilalagay ang email sa Sign In. Kapag may hindi magawa, ang encoder ang gagawa sa webmail tab."""
+        """Pagka-OTP: binubuksan ang webmail (Hostinger) ng all.mail@primadz.com (catch-all) gamit ang password ng
+        office, hinahanap ang "Membership Confirmation" para sa email ng client (mula sa ERP) at pinipindot ang
+        Activate Account. Kapag nakita ang /email-verification?success=1: isinasara ang tab na iyon, bumabalik sa NBI
+        tab at nagsa-Sign In gamit ang email ng client at ang password ng office.
+        Kapag may hindi magawa, ang encoder ang gagawa sa webmail tab."""
         p = self.page
         ctx = p.context
         if not self.webmail_opened and ACTIVATION_RE.search(self.text() or ""):
             self.webmail_opened = True
             try:
-                try:  # logout sa mailbox ng naunang client
-                    ctx.clear_cookies(domain=re.compile(r"hostinger"))
-                except Exception:
-                    pass
                 self._webmail = ctx.new_page()
                 self._webmail.goto(WEBMAIL, wait_until="commit", timeout=60000)
                 self._mail_step = "login"
@@ -462,10 +471,15 @@ class Nbi:
                     self._webmail = None
                     try:
                         p.bring_to_front()
+                        # Sign In: email ng client + password ng office (pareho sa register)
                         sign = p.locator("input[name=email]").first  # una ay ang Sign In (ikalawa ang Register)
-                        if sign.count() and not sign.input_value():
-                            sign.fill(email)
-                        p.locator("input[name=password]").first.focus()
+                        sign.fill(email)
+                        pw = p.locator("input[name=password]").first
+                        if self.mail_password and pw.count():
+                            pw.fill(self.mail_password)
+                            if not self.click("SIGN IN"):
+                                pw.press("Enter")
+                            self.log("Nag-Sign In sa NBI.")
                     except Exception:
                         pass
                     break
@@ -477,13 +491,13 @@ class Nbi:
         wm = self._webmail
         if wm is None or wm.is_closed():
             return
-        # 1) Login (email ng client + password ng office)
+        # 1) Login: all.mail@primadz.com + password ng office (naaalala ng Chrome profile pagkatapos)
         pw = wm.locator("input[type=password]:visible")
         if pw.count() and self.mail_password:
             user = wm.locator("input[type=email]:visible, input[name*=user i]:visible, input[name*=email i]:visible, "
                               "input[name*=login i]:visible").first
             if user.count():
-                user.fill(email)
+                user.fill(self.mail_user)
             pw.first.fill(self.mail_password)
             btn = wm.locator("button[type=submit]:visible, input[type=submit]:visible").or_(
                 wm.get_by_role("button", name=re.compile(r"^(log ?in|sign ?in|continue)$", re.I))).first
@@ -491,27 +505,58 @@ class Nbi:
                 btn.click()
             else:
                 pw.first.press("Enter")
-            self._mail_step = "inbox"
+            self._mail_step = "search"
             return
-        # 2) Activate Account (kapag bukas na ang email); binubuksan ang link sa bagong tab
-        for fr in self._frames(wm):
+        if self._mail_step in ("gave-up", "activating"):
+            return  # tapos na (o ang encoder na ang bahala)
+        frames = self._frames(wm)
+        # 2) Bukas na ang email: i-Activate lang kung para sa client na ito (nakasulat ang email niya)
+        for fr in frames:
             try:
                 a = fr.locator("a:has-text('Activate Account')")
-                if a.count():
-                    href = a.first.get_attribute("href") or ""
-                    if href and not href.lower().startswith(("javascript:", "#")):
-                        from urllib.parse import urljoin
-                        wm.context.new_page().goto(urljoin(fr.url, href), wait_until="commit", timeout=60000)
-                    else:
-                        a.first.click()
-                    self._mail_step = "activating"
-                    self.log("Pinindot ang Activate Account sa webmail.")
+                if not a.count():
+                    continue
+                shown = " ".join((f.locator("body").inner_text(timeout=2000) or "") for f in frames).lower()
+                if email.lower() not in shown:
+                    self.log("Webmail: hindi para sa client na ito ang nabuksang email; hinahanap ulit.")
+                    self._mail_tries += 1
+                    if self._mail_tries > 4:
+                        self._mail_step = "gave-up"
+                        self.log("Webmail: hindi makita ang email ng client; ang encoder na ang bahala sa webmail tab.")
+                        return
+                    wm.goto(WEBMAIL, wait_until="commit", timeout=60000)  # balik sa inbox, hanapin ulit
+                    self._mail_step = "search"
                     return
+                href = a.first.get_attribute("href") or ""
+                if href and not href.lower().startswith(("javascript:", "#")):
+                    from urllib.parse import urljoin
+                    wm.context.new_page().goto(urljoin(fr.url, href), wait_until="commit", timeout=60000)
+                else:
+                    a.first.click()
+                self._mail_step = "activating"
+                self.log("Pinindot ang Activate Account sa webmail.")
+                return
             except Exception:
                 continue
-        # 3) Buksan ang email galing sa NBI (pinakabago)
-        if self._mail_step in ("inbox", "login"):
-            for fr in self._frames(wm):
+        if self._mail_step == "activating":
+            return
+        # 3) Hanapin ang email ng client (search ng webmail)
+        if self._mail_step in ("search", "login"):
+            for fr in frames:
+                box = fr.locator("input[type=search]:visible, input[placeholder*=search i]:visible, "
+                                 "input[aria-label*=search i]:visible, input[name*=search i]:visible").first
+                try:
+                    if box.count():
+                        box.fill(email)
+                        box.press("Enter")
+                        self._mail_step = "pick"
+                        return
+                except Exception:
+                    continue
+            self._mail_step = "pick"  # walang search box: hahanapin sa listahan
+        # 4) Buksan ang "Membership Confirmation" (pinakabago; ang naka-search ay para sa client)
+        if self._mail_step == "pick":
+            for fr in frames:
                 try:
                     m = fr.get_by_text(re.compile(r"Membership Confirmation", re.I))
                     if m.count():
@@ -566,12 +611,11 @@ def process(nb: Nbi, q: NbiQueue, item: dict):
             a = nb.wait_action(
             f"reg-{item['id']}-{refill}", "NBI: Register",
             f"<b>{esc(name)}</b>{warn}<ol style='padding-left:18px;margin:6px 0'>"
-            "<li>Type the <b>Password</b> and <b>Confirm Password</b>.</li>"
             "<li>Answer the <b>reCAPTCHA</b>, then press <b>SIGN UP</b>.</li>"
             "<li>Type the <b>OTP</b> from the customer's SMS, then <b>SUBMIT</b>.</li>"
-            "<li>The <b>webmail</b> opens in a new tab: open the email from <b>support@nbi-clearance.com</b> "
-            f"to <b>{esc(f.get('email', ''))}</b> and click <b>Activate Account</b> (it expires in about 10 minutes).</li>"
-            "<li>The program returns you here with the email filled in: type the <b>password</b> and <b>SIGN IN</b>.</li></ol>"
+            "<li>The program opens the <b>webmail</b> (all.mail@primadz.com), finds the NBI email for "
+            f"<b>{esc(f.get('email', ''))}</b>, clicks <b>Activate Account</b> and signs in here by itself. "
+            "If it cannot, do it in the webmail tab (the link expires in about 10 minutes).</li></ol>"
             "If the email already has an NBI account, just <b>sign in</b>. The program continues by itself after sign in.<hr>"
             + summary_html(item),
             [err_btn, stop_btn],
