@@ -91,6 +91,13 @@
   - Susubukan ulit mamaya o bukas: **mag-register sa sariling Chrome** → OTP → activation → saka subukang mag-Sign In sa window ng program para pag-aralan ang profile, appointment at payment.
   - Kapag ganito rin palagi: ang **encoder ang gagawa ng registration sa sariling Chrome** (gaya ng LandBank), at ang program ay para sa mga page pagkatapos ng login.
   - Mga tool sa iMac (`~/Documents/playwright-test/`): `nbi-open.js` (nagbubukas ng Chrome na may hiwalay na profile), `nbi-look.js` (screenshot at listahan ng field; hindi nagki-click), `nbi-click.js` (pumipindot ng button ayon sa text).
+- **Trial kasama ang totoong customer (2026-12-02):** nakarating hanggang Reference # (GCash). Detalye: `docs/nbi-flow.md` → "NAKITA SA TRIAL". Mga desisyon ni Christian:
+  - Office email (@primadz.com, gaya ng ERP) sa registration; activation email sa catch-all.
+  - **Automatic na ang mga popup** (I AGREE, Close sa Advisory/promo/Reminder, Not now sa Update password), pero hindi ang PROFILE PREVIEW (may SUBMIT).
+  - Puwedeng pindutin ng program ang **GCash + Proceed**; encoder ang magbabayad sa GCash app.
+  - **Hindi na ise-save ang Reference #**; button na **PAID** ang pipindutin ng encoder.
+  - ERP: pagpili ng **NPC** o **NPC + NBI** sa Encode (dagdag na tanong para sa NBI; tingnan ang listahan sa docs).
+  - reCAPTCHA: pumasa sa **naka-install na Chrome** (`channel="chrome"`). Login ay nasa sessionStorage: iisang tab hanggang matapos.
 - Susunod: gumawa ng isang **totoong account kasama ang encoder** (sariling number ng customer o staff) para makita ang branch list, calendar, Type of ID at Reference #. Hihinto bago magbayad. Pagkatapos: idagdag sa ERP ang mga bagong tanong para sa NBI.
 
 ## 6. MGA IDEYA (hindi pa sinisimulan)

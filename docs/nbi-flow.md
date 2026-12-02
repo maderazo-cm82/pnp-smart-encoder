@@ -129,7 +129,80 @@ May modal din na **Type of ID** (`ID_name`: UMID, PASSPORT, NATIONAL ID, PHILHEA
 - **GCash: encoder ang magbabayad.** Hindi kailanman magbabayad ang program.
 - Pagkatapos: "Thank you for using NBI ONLINE APPLICATION SYSTEM!" → **TRANSACTION PAGE** (`/transactions`). Dito kukunin ng program ang **Reference Number** para sa ERP (kapag pinindot ng encoder ang TAPOS NA).
 
+## NAKITA SA TRIAL (2026-12-02, Windows PC, totoong customer)
+
+> Unang buong subok mula register hanggang Reference #. Tool: `tools/nbi_trial.py` (Playwright +
+> **naka-install na Google Chrome**, `channel="chrome"`, hiwalay na profile). Ang mga screenshot ay
+> nasa PC lang (may personal na detalye), hindi sa repo. Walang personal na detalye ng customer dito.
+
+### Mga desisyon ni Christian sa trial
+- **Office email ang gagamitin** (`apelyido.inisyal` + 2 digit ng birth year `@primadz.com`, gaya ng sa ERP), para pumasok sa catch-all na all.mail@primadz.com ang activation. Inulit ang registration nang personal na email ang unang nagamit.
+- **Automatic na ang mga popup** (hindi na encoder ang pipindot ng I AGREE). Tingnan ang listahan sa ibaba. **Pero HINDI ang PROFILE PREVIEW** (may SAVE/SUBMIT; encoder ang bahala).
+- **Puwedeng pindutin ng program ang GCash at Proceed** para lumabas ang Reference # (`--allow-payment-option`). Ang encoder ang magbabayad gamit ang GCash app sa cellphone. Hindi kailanman nagbabayad ang program; laging harang ang ibang payment option.
+- **Hindi na ise-save ang Reference #** sa ERP. Sa halip, **button na PAID** na pipindutin ng encoder pagkatapos magbayad (gaya ng PNP mula 2026-12-01).
+
+### Register (`/`)
+- Tatlong popup pagbukas, **automatic**: DATA PRIVACY CONTENT → `I AGREE`; ADVISORY → `Close`; "NBI Clearance Delivery now available!" → `Close`.
+- Tama ang mga field at selector sa talaan sa itaas (Page 2).
+- **reCAPTCHA: PUMASA sa naka-install na Chrome** (`channel="chrome"`), dalawang beses. Iba ito sa Chromium ng Playwright (2026-11-28, hindi pumasa). **Gamitin laging ang naka-install na Chrome.** Encoder pa rin ang sasagot.
+- Pagka-SIGN UP, nagre-reset ang reCAPTCHA at lumalabas ang **OTP modal**: "One-Time Password (OTP)", 6 digit (`X X X X X X`), huling 4 digit ng mobile (`XXXX-XXX-NNNN`), button na **RE-SEND ONE-TIME PASSWORD (OTP) (29)** (may ~30s countdown) at **SUBMIT**. Galing sa **SMS** ang OTP → checkpoint ng encoder.
+- Tinanggap ang office email (berdeng check). Iba ang mobile number sa ikalawang registration, kaya **hindi pa nasusubok** kung tatanggihan ang parehong mobile sa pangalawang account.
+
+### Activation email (para sa Hostinger Mail API)
+- **From:** `NBI Online Services <support@nbi-clearance.com>`
+- **Subject:** `NBI Online Services: Membership Confirmation`
+- **To:** ang office email ng customer → dito itutugma ng program ang customer.
+- Laman: "Activation Link … Click the link below to activate." Button **Activate Account** → `https://alpha-ws.nbi-clearance.io/api/v1/activate/<id>/<hash>?expires=<unix>&token=…&signature=…`
+- **May `expires` ang link** (mukhang maikli, ~10 minuto); buksan agad.
+- Kapag tagumpay: redirect sa `https://clearance.nbi.gov.ph/email-verification?success=1` → ito ang tsek ng program.
+- Sa webmail, ang Activate Account ay nagbubukas ng bagong tab.
+
+### Login at session
+- Pagka-Sign In → `/profile`. Lumalabas ang **"Important: Update your password"** (CHANGE PASSWORD NOW / **Not now**) sa bawat page load → **automatic na `Not now`**. Hindi ito `.modal`, kaya hinahanap ang "Not now" kahit saan.
+- **Nasa `sessionStorage` (bawat tab) ang login**, hindi sa cookie: ang bagong tab o ang muling pagbukas ng Chrome ay **naka-logout**. Kaya: iisang tab mula login hanggang Reference #; mag-login ulit kapag binuksan ulit ang browser.
+- Walang OTP/MFA sa login (hindi in-on ang MFA).
+
+### Profile (`/profile`)
+- Kumpirmado ang talaan sa Page 3 (parehong `name=`). Dagdag:
+  - **Address = ISANG text field** (`name=address`), label **"Street/Unit/Bldg/Village, Barangay, City/Town, Province ✱"**, walang dropdown. Bubuuin ng program mula sa ERP: `<street>, <barangay>, <city>, <province>` (hal. format na nakita: `<NO> <STREET> BRGY <BRGY> <CITY> <PROVINCE>`, uppercase).
+  - Naka-lock (abo) ang **First/Last Name, Gender, BirthDate, Email** (galing sa register). Puwedeng palitan ang Civil Status, Mobile at iba pa.
+  - Middle Name: "(Type NA if no Middle Name)"; Father Name / Father Birth Place: "(Type NA if no …)".
+  - Walang Husband's Last Name na lumabas (lalaki ang customer).
+  - Value na kakaiba: `ANULLED` (text ANNULLED), `JEHOVA'S WITNESS` (text JEHOVAH'S WITNESS), `BIBILE METHODIST`.
+  - Bagong Religion option: EVANGELICAL, BUDDHIST, PROTESTANT, SEVENTH DAY ADVENTIST, BAPTIST, LATTER DAY SAINT, PENTECOST, UNITED METHODIST, CHURCH OF CHRIST, JESUS MIRACLE CRUSADE, AGLIPAYAN, CHURCH OF GOD, JESUS IS LORD CHURCH, EL SHADDAI, ASSEMBLIES OF GOD, HINDU, JUDAISM, SIKH.
+- **SAVE INFORMATION** → modal na **PROFILE PREVIEW** (suriin ang detalye) na may **CLOSE** at **SUBMIT**. ⚠ Huwag automatic na isara ito. Encoder ang pipindot ng SUBMIT (o program kapag kumpirmado ang data).
+- Pagka-SUBMIT: read-only na buod sa `/profile`: **Application Type: NEW**, **ID Presented: -**, at lahat ng detalye. Walang hiwalay na button na "Apply" na nakita sa buod; ang `/appointment` ay direktang binuksan.
+
+### Appointment / Payment (`/appointment`)
+- Pagbukas: modal na **"Important Reminder"** (English/Tagalog): ang Reference Number ay ibibigay pagkapili ng payment option; GATE PASS ito sa NBI → **Close** (ligtas, puwedeng automatic).
+- **Walang hiwalay na Purpose page na lumabas**: default ay **`MULTI-PURPOSE CLEARANCE` ₱130.00** (Particular/Amount, Total 130.00).
+- **Select NBI Branch**: react-select v1 (`.Select-control`, `.Select-input input`, `.Select-option`), **may search** (i-type para salain). Bawat option: pangalan + address sa ilalim. Nakitang pangalan:
+  - **`SAN PABLO LAGUNA`**: `4F SAN PABLO CITY SHOPPING MALL`
+  - **`LIANAS CALAMBA`**: `LIANAS SUPERMARKET PARIAN CALAMBA LAGUNA` (⚠ "LIANAS", hindi "Llanas")
+  - Sta. Rosa District Office at V-Mall Sta. Rosa: **hindi pa nahanap** (subukan ang `rosa`, `mall`).
+- **Walang calendar/schedule na lumabas** bago o pagkatapos pumili ng branch. Ang tala ng site: "Please complete branch selection and payment to confirm your appointment." Ang schedule ay malamang pagkatapos ng bayad (tingnan sa susunod na subok, sa `/transactions`).
+- **Type of ID**: hindi lumabas sa daloy na ito ("ID Presented: -").
+- Mga payment option (button): Bank Over the Counter, Online Bank, Cash Payments, ECPay, 7-Eleven, Visa/Master Card, **GCash**, Maya, Shopee Pay, DragonPay App.
+- **GCash** → modal na **"A REMINDER"**: "Once you click PROCEED TO PAYMENT: 1. A REFERENCE NUMBER will be generated 2. Use your GCash App 3. Pay using your REFERENCE NUMBER or scan QR Code" → **Proceed** / Close.
+- **Proceed** → modal na **"Payment"**: **QR code** + **Reference Number** (10 character, letra at numero) + NBI Clearance Fee PHP 130.00 + System Fee PHP 30.00 = **Total PHP 160.00** → button **Accept**.
+- Dito hihinto ang program: ipapakita sa encoder ang QR/Reference # para bayaran sa GCash app, tapos pipindutin niya ang **PAID** (bagong button). Hindi ise-save ang Reference #.
+
+### Para sa ERP (NPC lang o NPC + NBI)
+Sa Encode, pagpili ng **NPC** o **NPC + NBI**. Kapag NPC + NBI, dagdag na tanong (wala sa PNP):
+- Civil Status, Birth Place, **Father Birth Place**, **Mother Birth Place** (NA kung wala), Occupation (required), Spouse Name/Birth Place kung may asawa.
+- **NBI branch**: San Pablo → `SAN PABLO LAGUNA`; Cabuyao → `LIANAS CALAMBA` / Sta. Rosa / V-Mall Sta. Rosa (eksaktong pangalan ng huling dalawa: hanapin pa).
+- Address: gamitin ang address ng PNP, pagsamahin sa isang linya.
+- Education: walang "Senior High School Graduate" → `HIGH SCHOOL GRADUATE`.
+- Email: office email (pareho sa PNP).
+- Status: button na **PAID** (walang Reference #).
+
+### Tool: `tools/nbi_trial.py`
+- `python tools/nbi_trial.py --out <folder sa labas ng repo> [--start /profile] [--allow-payment-option]`
+- Mga command (terminal o `<out>/cmd.txt`): `reg`, `snap <label>`, `branch <hanap>`, `click <text>`, `find`, `go <path>`, `url`, `quit`.
+- Mga natutunan: ang pagre-restart ng script ay nagla-logout (sessionStorage); ang tab na binabantayan ay ang pinakabagong tab ng `nbi.gov.ph`.
+
 ## Hindi pa alam (kailangan ng totoong account o kasama ang encoder)
+> Ang ilan dito ay nasagot na sa "NAKITA SA TRIAL" sa itaas. Natitira: pangalan ng Sta. Rosa at V-Mall sa branch list, ang schedule/calendar, kung kailan lumalabas ang Type of ID, at ang nangyayari pagka-Accept at sa `/transactions`.
 - Eksaktong pangalan at code ng mga NBI branch sa dropdown.
 - Hitsura ng calendar at time slot, at ang listahan ng Purpose Detail.
 - Kung kailan lumalabas ang Type of ID / ID Number.
