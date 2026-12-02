@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.2.9"
+VERSION = "2026.12.2.10"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -65,6 +65,13 @@ class StopAll(Exception):
 
 class Rejected(Exception):
     """Ni-reject ng encoder ang record sa isang approval."""
+
+
+class EmailExists(Exception):
+    """Sa CREATE ACCOUNT: "Registration failed. Email already exists." (may account na ang email)."""
+
+
+EMAIL_EXISTS_RE = re.compile(r"already\s+exist|email\s+(is\s+)?(already\s+)?(taken|registered|used)|ginagamit", re.I)
 
 
 # ======================================================================
@@ -1057,14 +1064,22 @@ class Encoder:
                 self.click_visible(page, self.btn(page, r"^\s*create account\s*$"), 10, "CREATE ACCOUNT")
                 time.sleep(0.5)
                 continue
-            if re.search(r"already|taken|exist|registered|ginagamit", err, re.I):
-                raise ValueError("Registered na ang email sa pnpclearance.ph pero hindi tugma ang password "
-                                 f"(hindi maka-login). Site: {err}")
+            if EMAIL_EXISTS_RE.search(err or ""):
+                raise EmailExists(err)
             time.sleep(0.4)
         self.click_visible(page, confirm, 3, "Confirm & Create Account")
         self.click_visible(page, self.btn(page, r"yes,?\s*create account"), 10, "Yes, Create Account")
-        self.wait_until(page, lambda: "/signin" in page.url, 30, "Hindi natapos ang registration")
-        return "done"
+        # Pagkatapos ng Yes: /signin (tagumpay) o "Registration failed. Email already exists."
+        end = time.time() + 30
+        while time.time() < end:
+            self.check_stop(page)
+            if "/signin" in page.url:
+                return "done"
+            err = self.page_errors(page)
+            if EMAIL_EXISTS_RE.search(err or ""):
+                raise EmailExists(err)
+            time.sleep(0.4)
+        raise ValueError("Hindi natapos ang registration" + (f": {self.page_errors(page)}" if self.page_errors(page) else ""))
 
     def click_ok(self, page, timeout=4):
         end = time.time() + timeout
@@ -1498,6 +1513,57 @@ class Encoder:
         if got[-10:] != digits:  # fallback: ilagay nang direkta
             page.evaluate(SET_INPUT_JS, [sel, "0" + digits])
 
+    def handle_email_exists(self, page, rec: Record, site_msg: str = ""):
+        """CREATE ACCOUNT → "Email already exists": may account na ang email kahit hindi nakapag-login kanina.
+        1) OK, at subukang mag-Sign In ulit (mas mahabang hintay; baka mabagal lang ang site).
+        2) Nakapasok: tuloy gaya ng may record na (pause bago SAVE PROFILE).
+        3) Hindi makapasok (iba ang password): pause; RE-ENCODE (bagong account, alternate email) o ang encoder ang
+           magsa-Sign In (hal. pagkatapos ng Forgot Password), at kusang tutuloy ang program."""
+        self.log(rec, "Registration", "may account na ang email", site_msg)
+        self.click_ok(page, timeout=3)
+        ok, err = self.try_login(page, rec, timeout=40)
+        if not ok:
+            suggestion = alt_email_for(rec.get("Email"), rec.birthdate) or ""
+            if suggestion.lower() == rec.get("Email").lower():
+                suggestion = ""
+            html = ('<div style="background:#FDE7E9;padding:8px;border-radius:6px;color:#8A1C1C">'
+                    f'<b>May account na sa pnpclearance.ph ang {esc(rec.get("Email"))}</b>, pero hindi maka-login gamit '
+                    'ang password ng office (iba ang password ng lumang account).</div>'
+                    '<p>Piliin:</p><ul style="padding-left:18px;margin:4px 0">'
+                    '<li><b>RE-ENCODE (new account)</b>: bagong account gamit ang alternate email sa ibaba '
+                    '(parehong details galing ERP; ise-save sa ERP ang email).</li>'
+                    '<li>O mag-<b>Sign In</b> dito (hal. pagkatapos ng <i>Forgot Password</i>): kusang tutuloy ang program.</li></ul>'
+                    f'<input id="pnp-alt-email" value="{esc(suggestion)}" style="width:100%;margin-top:4px;padding:6px;'
+                    'border:1px solid #7E57C2;border-radius:6px;font-family:monospace" onclick="event.stopPropagation()">')
+            logged_in = lambda: "pnpclearance" in page.url and not any(x in page.url for x in ("/signin", "/register"))
+            attempt = 0
+            while True:
+                a = self.wait_for(page, logged_in, f"exists{rec.row}-{attempt}", "May account na ang email", html,
+                                  self.std_buttons([{"id": "reencode", "label": "RE-ENCODE (new account)",
+                                                     "color": "#5E35B1"}]))
+                attempt += 1
+                if a == "reject":
+                    raise Rejected("Registration (may account na ang email)")
+                if a == "done":
+                    self.log(rec, "Login", "nag-sign in ang encoder")
+                    break
+                new_email = (page.evaluate("() => (document.getElementById('pnp-alt-email') || {}).value || ''")
+                             or "").strip().lower()
+                problem = ("Ilagay ang alternate email." if not new_email else
+                           "Mali ang format ng email." if not re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$", new_email) else
+                           "Dapat iba sa kasalukuyang email." if new_email == rec.get("Email").lower() else "")
+                if problem:
+                    html = re.sub(r'<div id="reenc-err".*?</div>', "", html) + \
+                        f'<div id="reenc-err" style="color:#C00000;font-weight:bold">{esc(problem)}</div>'
+                    continue
+                self.reencode_new_account(page, rec, new_email)
+                return
+        self.has_record = True
+        self.book.write(rec, **{"Status": "Account Created", "Encoder": self.encoder,
+                                 "Remarks / Error": "May account na sa pnpclearance.ph (Email already exists); "
+                                                    "in-update ang profile",
+                                 "Approved At": datetime.now(PH_TZ).strftime("%Y-%m-%d %H:%M")})
+
     def reencode_new_account(self, page, rec: Record, new_email: str):
         """RE-ENCODE: bagong account sa pnpclearance.ph gamit ang alternate email at ang parehong details galing
         ERP. Ise-save sa ERP ang bagong email. Kapag may account na pala sa email na iyon, iyon ang gagamitin."""
@@ -1512,8 +1578,16 @@ class Encoder:
         if self.is_registered(page, rec):
             self.has_record = True  # may account na sa alternate email: ia-update ito
         else:
-            self.register(page, rec)
-            self.login(page, rec)
+            try:
+                self.register(page, rec)
+                self.login(page, rec)
+            except EmailExists:
+                self.click_ok(page, timeout=2)
+                ok, err = self.try_login(page, rec, timeout=40)
+                if not ok:
+                    raise ValueError(f"May account na rin ang {new_email} pero hindi maka-login (iba ang password). "
+                                     "Gumamit ng ibang alternate email.")
+                self.has_record = True
         fix = getattr(self.book, "correct_profile", None)
         if fix:
             ok, msg = fix(rec, {"email": new_email})
@@ -1941,9 +2015,13 @@ class Encoder:
                                                  "Approved At": datetime.now(PH_TZ).strftime("%Y-%m-%d %H:%M")})
                         step = "Account Created"
                     else:
-                        self.register(page, rec)
-                        step = "Account Created"
-                        self.login(page, rec)
+                        try:
+                            self.register(page, rec)
+                            step = "Account Created"
+                            self.login(page, rec)
+                        except EmailExists as ee:
+                            self.handle_email_exists(page, rec, str(ee))
+                            step = "Account Created"
                 elif "/signin" in page.url or page.url == "about:blank":
                     self.login(page, rec)
                 if step == "Account Created":
