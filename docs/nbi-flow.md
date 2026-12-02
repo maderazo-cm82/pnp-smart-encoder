@@ -159,7 +159,16 @@ Kapag **Gender = FEMALE** at ang Civil Status ay **MARRIED, SEPARATED, WIDOW, WI
 - Hindi lumalabas para sa FEMALE + SINGLE / SINGLE PARENT, at **hindi kailanman para sa MALE**.
 - Sa **register**, `ANNULLED` ang value ng Annulled; sa **profile** ay `ANULLED`. Magkaiba: piliin ayon sa page.
 - Sa profile, ito ay `husband_surname` (Husband's Last Name).
-- **Para sa ERP/encoder:** kailangan ng **apelyido sa pagkadalaga** at **apelyido ng asawa** nang magkahiwalay para sa babaeng may asawa. ⚠ Kumpirmahin kung saan kukunin sa ERP: sa NPC, ang Surname ay karaniwang apelyido ng asawa at ang Middle Name ay apelyido sa pagkadalaga. Kung ganoon, sa NBI: `last_name` = Middle Name ng ERP? `husband_last_name` = Surname ng ERP? at `middle_name` = ?
+- **Pagkuha mula sa ERP para sa babaeng may asawa** (kinumpirma ni Christian 2026-12-02):
+
+  | NBI | Galing sa ERP (NPC) |
+  |---|---|
+  | `first_name` | First Name (+ qualifier) |
+  | `last_name` (Apelyido ng dalaga) | **Middle Name** ng ERP (apelyido noong pagkadalaga) |
+  | `husband_last_name` (Husband's Surname) | **Surname** ng ERP (apelyido ng asawa) |
+  | `middle_name` | **apelyido noong pagkadalaga ng ina** → Mother's Surname sa ERP |
+
+  Tiyaking apelyido noong pagkadalaga ang Mother's Surname sa ERP (hindi apelyido ng asawa ng ina).
 
 ### Activation email (para sa Hostinger Mail API)
 - **From:** `NBI Online Services <support@nbi-clearance.com>`
