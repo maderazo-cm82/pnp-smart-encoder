@@ -45,7 +45,7 @@ at kusang bumubukas ulit. Hindi ginagalaw ang config.json at logs.
 Kapag may error: tingnan ang remarks sa ERP at ang screenshot sa folder na "logs".
 
 NBI CLEARANCE (NPC + NBI)
-- Kasama na sa pagbukas ng Smart Encoder ang window na "NBI". Tahimik itong naghihintay.
+- Kasama na ang NBI sa Smart Encoder (walang hiwalay na window). Makikita ang "[NBI]" sa mga mensahe.
 - Kapag "NPC + NBI" ang pinili sa ERP, pagkatapos ng PNP ay bubukas ang Google Chrome sa NBI.
 - Encoder: password, reCAPTCHA, SIGN UP, OTP (SMS ng customer), activation link sa email,
   Sign In, SUBMIT sa PROFILE PREVIEW, at ang bayad sa GCash app. Pagkatapos magbayad: PAID.

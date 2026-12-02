@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.2.2"
+VERSION = "2026.12.2.3"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -2495,9 +2495,7 @@ def main():
             pass
     if cfg.get("run_primeone") and start_primeone_window(here):
         print("PrimeOne (TPL): binuksan sa hiwalay na window.")
-    if cfg.get("runner_token") and cfg.get("run_nbi", True) and str(cfg.get("source", "erp")).lower() != "excel" \
-            and not xlsx_arg and start_nbi_window(here):
-        print("NBI: binuksan sa hiwalay na window (bubukas ang Chrome kapag may NPC + NBI).")
+
     if not cfg and (here / "config.json").exists() and not xlsx_arg:
         print("[X] May mali sa config.json (tingnan ang mensahe sa itaas). Ayusin ito o burahin para i-setup ulit.")
         return
@@ -2518,6 +2516,15 @@ def main():
         store = ErpStore(cfg["erp_url"], cfg["runner_token"], cfg["pnp_password"],
                          str(cfg.get("branch", "")).upper(), bool(cfg.get("include_errors")),
                          runner_id=str(cfg.get("runner_id") or cfg.get("encoder_name") or ""))
+        # NBI (NPC + NBI): tumatakbo sa loob ng program na ito, gamit ang parehong PC ID ng PNP.
+        # Pagka-DONE ng PNP, kukunin agad ang NBI at bubuksan ang Google Chrome.
+        if cfg.get("run_nbi", True):
+            try:
+                import nbi_encoder
+                nbi_encoder.start_in_background(store.runner_id, cfg, here)
+                print(f"NBI: handa na (PC {store.runner_id}); bubukas ang Google Chrome pagkatapos ng PNP ng NPC + NBI.")
+            except Exception as e:
+                print(f"[!] Hindi masimulan ang NBI: {e}")
         log_dir = here / "logs"
         print(f"Source: ERP ({cfg['erp_url']}) {('branch ' + store.branch) if store.branch else 'lahat ng branch'}")
     else:

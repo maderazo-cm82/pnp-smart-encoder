@@ -167,7 +167,7 @@ Kapag binago ng PNP ang website, puwedeng tumigil ang program sa isang hakbang. 
 dahilan sa remarks ng ERP at sa screenshot sa logs. Ipaalam para ma-update ang program.
 
 NBI CLEARANCE (NPC + NBI)
-- Kasama na sa pagbukas ng Smart Encoder ang window na "NBI". Tahimik itong naghihintay.
+- Kasama na ang NBI sa Smart Encoder (walang hiwalay na window). Makikita ang "[NBI]" sa mga mensahe.
 - Kapag "NPC + NBI" ang pinili sa ERP, pagkatapos ng PNP ay bubukas ang Google Chrome sa NBI.
 - Encoder: password, reCAPTCHA, SIGN UP, OTP (SMS ng customer), activation link sa email,
   Sign In, SUBMIT sa PROFILE PREVIEW, at ang bayad sa GCash app. Pagkatapos magbayad: PAID.

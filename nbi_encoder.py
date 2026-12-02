@@ -496,31 +496,12 @@ def hold_single_instance(here: Path) -> bool:
     return True
 
 
-def main():
-    here = Path(__file__).resolve().parent
-    if not hold_single_instance(here):
-        print("Bukas na ang NBI encoder sa ibang window.")
-        time.sleep(5)
-        return
-    cfg = load_config(here)
-    runner_id = str(cfg.get("runner_id") or cfg.get("encoder_name") or "")
-    if not (cfg.get("erp_url") and cfg.get("runner_token") and runner_id):
-        print("[X] Kulang ang config.json (erp_url, runner_token, runner_id). Patakbuhin muna ang run.bat / run.command.")
-        time.sleep(10)
-        return
-    print(f"NBI Clearance Smart Encoder bersyon {VERSION} (PC: {runner_id})")
-    q = NbiQueue(cfg["erp_url"], cfg["runner_token"], runner_id, str(cfg.get("branch", "")).upper())
+def run_loop(q: NbiQueue, here: Path, log, should_stop=lambda: False):
+    """Pila ng NBI: naghihintay; bubukas ang Chrome kapag may NPC + NBI para sa PC na ito.
+    Tumatakbo sa loob ng Smart Encoder (thread) o mag-isa (main). Hindi ito namamatay sa error."""
+    from playwright.sync_api import sync_playwright
     log_dir = here / "logs"
     log_dir.mkdir(exist_ok=True)
-    log_file = log_dir / f"nbi_{datetime.now():%Y%m%d}.log"
-
-    def log(msg: str):
-        line = f"{datetime.now():%H:%M:%S} {msg}"
-        print(line)
-        with open(log_file, "a", encoding="utf-8") as fh:
-            fh.write(line + "\n")
-
-    from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
         ctx = page = nb = None
         idle_since = None
@@ -536,7 +517,7 @@ def main():
             ctx = page = nb = None
 
         try:
-            while True:
+            while not should_stop():
                 try:
                     item = q.claim()
                 except Exception as e:
@@ -548,12 +529,13 @@ def main():
                         close_browser()
                         log("Isinara ang NBI browser (wala nang nakapila).")
                     if not waiting:
-                        log("Naghihintay ng NPC + NBI (pagkatapos ng PNP sa PC na ito)...")
+                        log(f"Naghihintay ng NPC + NBI para sa PC na ito ({q.runner_id})...")
                         waiting = True
                     time.sleep(POLL_SECONDS)
                     continue
                 waiting = False
                 idle_since = None
+                log(f"May NBI: {item.get('customerName', '')}. Binubuksan ang Google Chrome...")
                 # Bawat client: bagong browser (ang login ng NBI ay nasa tab lang, at iba-iba ang account)
                 close_browser()
                 ctx = launch(pw, here)
@@ -567,30 +549,97 @@ def main():
                 try:
                     process(nb, q, item)
                 except StopAll as e:
-                    if "Isinara" in str(e):
-                        q.result(item["id"], "ERROR", "The NBI browser was closed before it finished; press Retry in the ERP.")
-                        log(f"Isinara ang browser: {item.get('customerName', '')}")
-                        close_browser()
-                        continue
-                    q.result(item["id"], "PENDING", "")
-                    raise
+                    why = ("The NBI browser was closed before it finished" if "Isinara" in str(e)
+                           else "Stopped by the encoder")
+                    _safe_result(q, item["id"], "ERROR", f"{why}; press Retry in the ERP.", log)
+                    log(f"{why}: {item.get('customerName', '')}")
+                    close_browser()
+                    continue
                 except Exception as e:
-                    msg = str(e).splitlines()[0][:300]
+                    msg = str(e).splitlines()[0][:300] if str(e) else e.__class__.__name__
                     log(f"ERROR: {msg}")
                     try:
                         page.screenshot(path=str(log_dir / f"nbi_error_{datetime.now():%H%M%S}.png"))
                     except Exception:
                         pass
-                    q.result(item["id"], "ERROR", msg)
+                    _safe_result(q, item["id"], "ERROR", msg, log)
                 idle_since = time.time()
-        except (StopAll, KeyboardInterrupt) as e:
-            print("Itinigil:", e)
         finally:
             close_browser()
+
+
+def _safe_result(q: NbiQueue, item_id: str, stage: str, remarks: str, log):
+    try:
+        q.result(item_id, stage, remarks)
+    except Exception as e:
+        log(f"Hindi maipadala sa ERP ang NBI {stage}: {e}")
+
+
+def start_in_background(store_runner_id: str, cfg: dict, here: Path, log_print=print):
+    """Pinapatakbo ang NBI sa loob ng Smart Encoder (hindi hiwalay na window na puwedeng maisara)."""
+    import threading
+    log_file = here / "logs" / f"nbi_{datetime.now():%Y%m%d}.log"
+    (here / "logs").mkdir(exist_ok=True)
+
+    def log(msg: str):
+        line = f"{datetime.now():%H:%M:%S} [NBI] {msg}"
+        try:
+            log_print(line)
+        except Exception:
+            pass
+        try:
+            with open(log_file, "a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+        except OSError:
+            pass
+
+    q = NbiQueue(cfg["erp_url"], cfg["runner_token"], store_runner_id, str(cfg.get("branch", "")).upper())
+
+    def worker():
+        while True:  # kapag may hindi inaasahang error, magsisimula ulit pagkalipas ng ilang segundo
             try:
-                (here / LOCK_NAME).unlink()
-            except OSError:
-                pass
+                run_loop(q, here, log)
+            except Exception as e:
+                log(f"Nag-restart ang NBI dahil sa error: {str(e).splitlines()[0][:200] if str(e) else e}")
+            time.sleep(10)
+
+    t = threading.Thread(target=worker, daemon=True, name="nbi")
+    t.start()
+    return t
+
+
+def main():
+    here = Path(__file__).resolve().parent
+    if not hold_single_instance(here):
+        print("Bukas na ang NBI encoder sa ibang window.")
+        time.sleep(5)
+        return
+    cfg = load_config(here)
+    runner_id = str(cfg.get("runner_id") or cfg.get("encoder_name") or "")
+    if not (cfg.get("erp_url") and cfg.get("runner_token") and runner_id):
+        print("[X] Kulang ang config.json (erp_url, runner_token, runner_id). Patakbuhin muna ang run.bat / run.command.")
+        time.sleep(10)
+        return
+    print(f"NBI Clearance Smart Encoder bersyon {VERSION} (PC: {runner_id})")
+    q = NbiQueue(cfg["erp_url"], cfg["runner_token"], runner_id, str(cfg.get("branch", "")).upper())
+    (here / "logs").mkdir(exist_ok=True)
+    log_file = here / "logs" / f"nbi_{datetime.now():%Y%m%d}.log"
+
+    def log(msg: str):
+        line = f"{datetime.now():%H:%M:%S} {msg}"
+        print(line)
+        with open(log_file, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+
+    try:
+        run_loop(q, here, log)
+    except KeyboardInterrupt:
+        print("Itinigil.")
+    finally:
+        try:
+            (here / LOCK_NAME).unlink()
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":
