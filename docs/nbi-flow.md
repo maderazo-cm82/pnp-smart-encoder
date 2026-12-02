@@ -283,3 +283,11 @@ Mayroon na sa ERP (galing PNP): pangalan, qualifier, gender, civil status, birth
 - Paano lumalabas ang Reference # sa `/transactions` (selector).
 
 **Mungkahi:** gumawa ng isang totoong account kasama ang isang customer (o staff na may sariling number), tapos sabay naming tingnan ang bawat page gamit ang browser ng encoder, at hihinto bago magbayad.
+
+## NBI MODULE (2026-12-02, bersyon 2026.12.2.2)
+- File: `nbi_encoder.py`. Kusang binubuksan ng `run.bat` / `run.command` sa hiwalay na window (patayin gamit ang `"run_nbi": false` sa config.json). Bubukas lang ang **Google Chrome** (profile `nbi-profile/`) kapag may **NPC + NBI** na tapos na sa PNP sa PC na ito.
+- ERP: `POST /api/pnp-runner/nbi/claim` (kasama ang `nbiForm`: eksaktong value ng bawat field, binuo ng `src/utils/pnpNbi.ts`) at `POST /api/pnp-runner/nbi/result` (`IN_PROGRESS`, `QR_READY`, `PAID`, `ERROR`, `PENDING`).
+- Daloy: Register (program ang pumupuno; encoder: password, reCAPTCHA, SIGN UP, OTP, activation link, Sign In) → Profile (program ang pumupuno at pumipindot ng SAVE INFORMATION; encoder ang SUBMIT sa PROFILE PREVIEW) → `/appointment` (program: Close sa Important Reminder, NBI branch) → **GCash + Proceed** → QR / Reference # → encoder ang magbabayad → **PAID** (o **PAY LATER**; puwedeng i-PAID sa ERP).
+- Kapag may account na ang email: encoder ang magsa-Sign In; tuloy ang program.
+- Religion na wala sa NBI → `OTHER` (ipinapakita sa panel). Branch na hindi makita → encoder ang pipili.
+- Test: `tests/test_nbi.py` (pekeng NBI site; walang totoong NBI).

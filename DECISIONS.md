@@ -101,6 +101,7 @@
   - **Dropdown sa NBI:** Complexion laging `FAIR`; Education at Religion ayon sa napili sa ERP form (NPC), itinutugma sa NBI; Widow → `WIDOW` (lalaki man); Occupation = **bagong text input sa ERP para sa NBI**. Pangalan: `FIRST MIDDLE SURNAME`, walang comma.
   - **NBI branch:** San Pablo POS → `SAN PABLO LAGUNA`; Cabuyao POS → Victory Mall (Sta. Rosa), `LIANAS CALAMBA` o Sta. Rosa District Office (pinapalitan ang "Iba pa").
   - reCAPTCHA: pumasa sa **naka-install na Chrome** (`channel="chrome"`). Login ay nasa sessionStorage: iisang tab hanggang matapos.
+- **NBI module (2026-12-02, 2026.12.2.2):** `nbi_encoder.py` + ERP (Encode for: NPC / NPC + NBI, mga bagong input, NBI status at PAID sa PNP Auto Encoder at sa pila ng POS). Kinukuha lang ang NBI kapag tapos na ang PNP ng client sa parehong PC. Detalye: `docs/nbi-flow.md` → "NBI MODULE".
 - Susunod: gumawa ng isang **totoong account kasama ang encoder** (sariling number ng customer o staff) para makita ang branch list, calendar, Type of ID at Reference #. Hihinto bago magbayad. Pagkatapos: idagdag sa ERP ang mga bagong tanong para sa NBI.
 
 ## 6. MGA IDEYA (hindi pa sinisimulan)

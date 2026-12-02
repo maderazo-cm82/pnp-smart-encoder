@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.2.1"
+VERSION = "2026.12.2.2"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -2299,7 +2299,7 @@ def apply_update(here: Path, data: dict) -> bool:
             rel = n[len(root):]
             if not n.startswith(root) or not rel or n.endswith("/"):
                 continue
-            if rel in KEEP_ON_UPDATE or rel.startswith(("logs/", "erp-profile/", "primeone-profile/")) or ".." in rel.split("/"):
+            if rel in KEEP_ON_UPDATE or rel.startswith(("logs/", "erp-profile/", "primeone-profile/", "nbi-profile/")) or ".." in rel.split("/"):
                 continue
             files[rel] = z.read(n)
     (here / "pnp_encoder.prev.py").write_bytes((here / "pnp_encoder.py").read_bytes())
@@ -2428,31 +2428,42 @@ def ensure_launcher(here: Path) -> str:
     return ""
 
 
-def start_primeone_window(here: Path) -> bool:
-    """Binubuksan ang PrimeOne TPL encoder sa HIWALAY na window (isang pindot para sa dalawang program)."""
+def start_side_window(here: Path, script: str, lock_name: str, label: str) -> bool:
+    """Binubuksan ang ibang encoder (PrimeOne TPL o NBI) sa HIWALAY na window (isang pindot para sa lahat)."""
     import subprocess
     py = sys.executable
-    lock = here / "primeone.lock"
+    if not (here / script).exists():
+        return False
+    lock = here / lock_name
     try:
         if lock.exists() and time.time() - lock.stat().st_mtime < 90:
-            print("PrimeOne (TPL): bukas na sa ibang window.")
+            print(f"{label}: bukas na sa ibang window.")
             return False
     except OSError:
         pass
     try:
         if sys.platform.startswith("win"):
-            subprocess.Popen([py, str(here / "primeone_encoder.py")], cwd=str(here),
+            subprocess.Popen([py, str(here / script)], cwd=str(here),
                              creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10))
         elif sys.platform == "darwin":
-            cmd = f"cd '{here}' && '{py}' primeone_encoder.py"
+            cmd = f"cd '{here}' && '{py}' {script}"
             subprocess.run(["osascript", "-e", f'tell application "Terminal" to do script "{cmd}"'],
                            capture_output=True, timeout=30)
         else:
-            subprocess.Popen([py, str(here / "primeone_encoder.py")], cwd=str(here))
+            subprocess.Popen([py, str(here / script)], cwd=str(here))
         return True
     except Exception as e:
-        print(f"[!] Hindi mabuksan ang PrimeOne window: {e}")
+        print(f"[!] Hindi mabuksan ang {label} window: {e}")
         return False
+
+
+def start_primeone_window(here: Path) -> bool:
+    return start_side_window(here, "primeone_encoder.py", "primeone.lock", "PrimeOne (TPL)")
+
+
+def start_nbi_window(here: Path) -> bool:
+    """NBI encoder: tahimik na naghihintay; bubukas lang ang Chrome kapag may NPC + NBI para sa PC na ito."""
+    return start_side_window(here, "nbi_encoder.py", "nbi.lock", "NBI")
 
 
 def main():
@@ -2484,6 +2495,9 @@ def main():
             pass
     if cfg.get("run_primeone") and start_primeone_window(here):
         print("PrimeOne (TPL): binuksan sa hiwalay na window.")
+    if cfg.get("runner_token") and cfg.get("run_nbi", True) and str(cfg.get("source", "erp")).lower() != "excel" \
+            and not xlsx_arg and start_nbi_window(here):
+        print("NBI: binuksan sa hiwalay na window (bubukas ang Chrome kapag may NPC + NBI).")
     if not cfg and (here / "config.json").exists() and not xlsx_arg:
         print("[X] May mali sa config.json (tingnan ang mensahe sa itaas). Ayusin ito o burahin para i-setup ulit.")
         return

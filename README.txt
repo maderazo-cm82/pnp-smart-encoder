@@ -165,3 +165,10 @@ SETTINGS SA config.json (optional)
   "erp_username": "juan"       para hindi na itanong tuwing bubuksan
 Kapag binago ng PNP ang website, puwedeng tumigil ang program sa isang hakbang. Makikita ang
 dahilan sa remarks ng ERP at sa screenshot sa logs. Ipaalam para ma-update ang program.
+
+NBI CLEARANCE (NPC + NBI)
+- Kasama na sa pagbukas ng Smart Encoder ang window na "NBI". Tahimik itong naghihintay.
+- Kapag "NPC + NBI" ang pinili sa ERP, pagkatapos ng PNP ay bubukas ang Google Chrome sa NBI.
+- Encoder: password, reCAPTCHA, SIGN UP, OTP (SMS ng customer), activation link sa email,
+  Sign In, SUBMIT sa PROFILE PREVIEW, at ang bayad sa GCash app. Pagkatapos magbayad: PAID.
+- Hindi kailanman nagbabayad ang program. Kailangan ng Google Chrome sa PC.

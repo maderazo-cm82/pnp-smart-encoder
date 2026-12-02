@@ -1,0 +1,597 @@
+"""
+NBI Clearance Smart Encoder (clearance.nbi.gov.ph)
+==================================================
+Kinukuha sa ERP ang client na **NPC + NBI** (pagkatapos matapos ang PNP sa parehong PC) at
+pinupunan ang NBI: register, profile, NBI branch, hanggang sa QR / Reference # ng GCash.
+
+Mga patakaran (desisyon ni Christian, 2026-12-02; docs/nbi-flow.md):
+- **Naka-install na Google Chrome** ang ginagamit (pumapasa roon ang reCAPTCHA).
+- Automatic ang mga popup (I AGREE, Close, AGREE, Not now), **maliban sa PROFILE PREVIEW** (encoder ang SUBMIT).
+- Ang ENCODER ang nagta-type ng password, sumasagot ng reCAPTCHA, naglalagay ng OTP (SMS) at
+  nagbubukas ng activation link sa email.
+- GCash + Proceed lang ang pinipindot ng program para lumabas ang QR / Reference #. **Hindi kailanman
+  nagbabayad ang program.** Ang encoder ang magbabayad sa GCash app, tapos pipindot ng **PAID**.
+- Ang eksaktong value ng bawat field ay galing sa ERP (nbiForm), ayon sa src/utils/pnpNbi.ts.
+
+Kusang binubuksan ng run.bat / run.command (hiwalay na window). Bubukas lang ang Chrome kapag may NBI.
+"""
+from __future__ import annotations
+
+import re
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+from pnp_encoder import PANEL_JS, PANEL_LOGO, VERSION, esc, http_json, load_config
+
+SITE = "https://clearance.nbi.gov.ph"
+POLL_SECONDS = 6
+IDLE_CLOSE_SECONDS = 120
+LOCK_NAME = "nbi.lock"
+
+
+class StopAll(Exception):
+    pass
+
+
+# ---------------------------------------------------------------------------
+# Data (walang browser, may test)
+# ---------------------------------------------------------------------------
+def _norm(s: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", str(s or "").upper())
+
+
+def choose_option(options: list[tuple[str, str]], want: str) -> str | None:
+    """Value ng <option> na tugma sa gusto (value o text, hindi pansin ang laki ng titik at bantas)."""
+    w = _norm(want)
+    if not w:
+        return None
+    for value, text in options:
+        if _norm(value) == w or _norm(text) == w:
+            return value
+    return None
+
+
+def branch_pick(option_texts: list[str], wanted: str) -> int | None:
+    """Index ng NBI branch na pipiliin: eksaktong pangalan (unang linya ng option), o ang nag-iisang lumabas."""
+    names = [t.strip().splitlines()[0].strip() if t.strip() else "" for t in option_texts]
+    exact = [i for i, n in enumerate(names) if _norm(n) == _norm(wanted)]
+    if len(exact) == 1:
+        return exact[0]
+    if len(names) == 1 and names[0]:
+        return 0
+    return None
+
+
+# Mga field ng /profile: (name=, uri, key sa nbiForm). Ang naka-lock (abo) ay nilalaktawan.
+PROFILE_FIELDS: list[tuple[str, str, str]] = [
+    ("mname", "text", "middleName"),
+    ("civil_status", "select", "civilStatusProfile"),
+    ("bplace", "text", "birthPlace"),
+    ("citizenship", "select", "citizenship"),
+    ("address", "text", "address"),
+    ("mobile", "text", "mobile"),
+    ("husband_surname", "text", "husbandSurname"),
+    ("spouse_name", "text", "spouseName"),
+    ("spouse_bplace", "text", "spouseBirthPlace"),
+    ("father_name", "text", "fatherName"),
+    ("father_bplace", "text", "fatherBirthPlace"),
+    ("mother_name", "text", "motherName"),
+    ("mother_bplace", "text", "motherBirthPlace"),
+    ("education", "select", "education"),
+    ("occupation", "text", "occupation"),
+    ("religion", "select", "religion"),
+    ("height", "text", "height"),
+    ("weight", "text", "weight"),
+    ("complexion", "select", "complexion"),
+]
+
+
+def profile_plan(form: dict) -> list[tuple[str, str, str]]:
+    plan = []
+    for name, kind, key in PROFILE_FIELDS:
+        val = str(form.get(key) or "").strip()
+        if name == "mname" and not val:
+            val = "NA"  # "(Type NA if no Middle Name)"
+        if not val:
+            continue
+        plan.append((name, kind, val))
+    return plan
+
+
+def register_plan(form: dict) -> list[tuple[str, str, str]]:
+    bd = str(form.get("birthDate") or "")
+    return [
+        ("gender", "select", form.get("gender") or ""),
+        ("civil_status", "select", form.get("civilStatusRegister") or ""),
+        ("birth_date_year", "select", bd[:4]),
+        ("birth_date_month", "select", bd[5:7]),
+        ("birth_date_day", "select", bd[8:10]),
+        ("first_name", "text", form.get("firstName") or ""),
+        ("middle_name", "text", form.get("middleName") or ""),
+        ("last_name", "text", form.get("lastName") or ""),
+        ("mobile", "text", form.get("mobile") or ""),
+        ("email", "text", form.get("email") or ""),
+    ]
+
+
+REF_RE = re.compile(r"REFERENCE\s*(?:NUMBER|NO\.?|#)\s*[:\-]?\s*([A-Z0-9]{6,14})", re.I)
+
+
+def find_reference(text: str) -> str | None:
+    m = REF_RE.search(text or "")
+    return m.group(1).upper() if m else None
+
+
+def summary_html(item: dict) -> str:
+    f = item.get("nbiForm") or {}
+    rows = [
+        ("Name", f"{f.get('firstName', '')} {f.get('middleName', '')} {f.get('lastName', '')}"),
+        ("Email", f.get("email")), ("Mobile", f.get("mobile")), ("Birth Place", f.get("birthPlace")),
+        ("Address", f.get("address")), ("Father", f"{f.get('fatherName')} / {f.get('fatherBirthPlace')}"),
+        ("Mother", f"{f.get('motherName')} / {f.get('motherBirthPlace')}"),
+        ("Occupation", f.get("occupation")), ("NBI Branch", f.get("branch")),
+    ]
+    if f.get("spouseName"):
+        rows.insert(6, ("Spouse", f"{f.get('spouseName')} / {f.get('spouseBirthPlace')}"))
+    return "<table style='font-size:12px'>" + "".join(
+        f"<tr><td style='color:#555;padding-right:6px'>{esc(k)}</td><td><b>{esc(v)}</b></td></tr>" for k, v in rows
+    ) + "</table>"
+
+
+class NbiQueue:
+    def __init__(self, base: str, token: str, runner_id: str, branch: str = ""):
+        self.base = base.rstrip("/")
+        self.token = token
+        self.runner_id = runner_id
+        self.branch = branch
+
+    def claim(self) -> dict | None:
+        r = http_json("POST", f"{self.base}/api/pnp-runner/nbi/claim", self.token,
+                      {"runnerId": self.runner_id, "branch": self.branch})
+        return r.get("item")
+
+    def result(self, item_id: str, stage: str, remarks: str = ""):
+        return http_json("POST", f"{self.base}/api/pnp-runner/nbi/result", self.token,
+                         {"id": item_id, "runnerId": self.runner_id, "stage": stage, "remarks": remarks})
+
+
+# ---------------------------------------------------------------------------
+# Browser
+# ---------------------------------------------------------------------------
+# Mga popup na pinipindot ng program, ayon sa TITLE ng modal (galing sa trial, tools/nbi_trial.py).
+# HINDI kasama: PROFILE PREVIEW (SUBMIT), "A REMINDER" ng GCash (Proceed: program lang kapag oras na),
+# Payment (Accept), CHANGE PASSWORD, DECLINE.
+AUTO_MODAL_JS = r"""
+() => {
+  const RULES = [
+    {btn: 'I AGREE', title: /DATA PRIVACY/i},
+    {btn: 'CLOSE', title: /ADVISORY/i},
+    {btn: 'CLOSE', title: /DELIVERY NOW AVAILABLE/i},
+    {btn: 'AGREE', title: /TERMS/i},
+    {btn: 'CLOSE', title: /IMPORTANT REMINDER/i},
+  ];
+  const vis = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+  const modals = [...document.querySelectorAll('.modal, [role=dialog], .modal-dialog, .swal2-popup')].filter(vis);
+  for (const m of modals) {
+    if (m.closest('#pnp-enc-panel')) continue;
+    const title = ((m.querySelector('h1,h2,h3,h4,h5,.modal-title') || {}).innerText || '').trim();
+    for (const b of m.querySelectorAll('button, a')) {
+      const t = (b.innerText || '').trim().toUpperCase();
+      if (RULES.some(r => r.btn === t && r.title.test(title)) && vis(b) && !b.disabled) {
+        b.click();
+        return t + ' | ' + title.slice(0, 60);
+      }
+    }
+  }
+  for (const b of document.querySelectorAll('button, a, span, div')) {
+    if (b.closest('#pnp-enc-panel')) continue;
+    if (b.children.length === 0 && (b.innerText || '').trim().toUpperCase() === 'NOT NOW' && vis(b)) {
+      b.click();
+      return 'NOT NOW | Update your password';
+    }
+  }
+  return null;
+}
+"""
+
+# Pindutin ang button na eksaktong ganito ang text, sa loob ng modal na may ganitong title (o kahit saan).
+CLICK_JS = r"""
+([txt, titleRe]) => {
+  const vis = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+  const want = txt.trim().toUpperCase();
+  let roots = [document];
+  if (titleRe) {
+    const re = new RegExp(titleRe, 'i');
+    roots = [...document.querySelectorAll('.modal, [role=dialog], .modal-dialog')].filter(vis)
+      .filter(m => re.test(((m.querySelector('h1,h2,h3,h4,h5,.modal-title') || {}).innerText || '')));
+  }
+  for (const r of roots) {
+    for (const b of r.querySelectorAll('button, a, [role=button], label, span, div')) {
+      if (b.closest('#pnp-enc-panel')) continue;
+      const leaf = b.children.length === 0 || b.tagName === 'BUTTON';
+      if (leaf && (b.innerText || '').trim().toUpperCase() === want && vis(b) && !b.disabled) {
+        b.click();
+        return true;
+      }
+    }
+  }
+  return false;
+}
+"""
+
+
+class Nbi:
+    def __init__(self, page, log):
+        self.page = page
+        self.log = log
+
+    def auto_modals(self):
+        try:
+            hit = self.page.evaluate(AUTO_MODAL_JS)
+        except Exception:
+            return
+        if hit:
+            self.log(f"Popup: {hit}")
+
+    def panel(self, key, title, html, buttons):
+        try:
+            self.page.evaluate(PANEL_JS, {"key": key, "title": title, "html": html, "buttons": buttons,
+                                          "logo": PANEL_LOGO})
+        except Exception:
+            pass
+
+    def wait_action(self, key, title, html, buttons, done=None):
+        while True:
+            if self.page.is_closed():
+                raise StopAll("Isinara ang browser")
+            self.auto_modals()
+            self.panel(key, title, html, buttons)
+            try:
+                a = self.page.evaluate("() => { const a = window.__pnpAction || null; window.__pnpAction = null; return a; }")
+            except Exception:
+                a = None
+            if a == "stop":
+                raise StopAll("Pinindot ang STOP")
+            if a:
+                return a
+            try:
+                if done and done():
+                    return "done"
+            except Exception:
+                pass
+            time.sleep(0.6)
+
+    def text(self) -> str:
+        try:
+            return self.page.inner_text("body")
+        except Exception:
+            return ""
+
+    def click(self, txt: str, title_re: str | None = None) -> bool:
+        try:
+            return bool(self.page.evaluate(CLICK_JS, [txt, title_re]))
+        except Exception:
+            return False
+
+    def settle(self, seconds: float = 3):
+        end = time.time() + seconds
+        while time.time() < end:
+            self.auto_modals()
+            self.page.wait_for_timeout(400)
+
+    # ---- fields ----
+    def set_field(self, scope, name: str, kind: str, value: str) -> str | None:
+        """Pinupunan ang field ayon sa name=. Ibinabalik ang problema (o None kapag ayos/naka-lock)."""
+        loc = scope.locator(f"{'select' if kind == 'select' else 'input'}[name={name}]")
+        if loc.count() == 0:
+            return None  # wala sa page na ito (hal. husband_surname sa lalaki)
+        el = loc.first
+        try:
+            if not el.is_visible() or el.is_disabled():
+                return None
+            if kind == "select":
+                opts = el.evaluate("s => [...s.options].map(o => [o.value, o.text.trim()])")
+                v = choose_option([tuple(o) for o in opts], value)
+                if v is None and name == "religion":
+                    v = choose_option([tuple(o) for o in opts], "OTHER")
+                    if v is not None:
+                        el.select_option(v)
+                        return f"Religion: walang {value} sa NBI, OTHER ang napili"
+                if v is None:
+                    return f"{name}: walang '{value}' sa pagpipilian"
+                el.select_option(v)
+            else:
+                el.fill(value)
+        except Exception as e:
+            return f"{name}: {str(e).splitlines()[0][:80]}"
+        return None
+
+    def fill_register(self, form: dict) -> list[str]:
+        p = self.page
+        scope = p.locator("form").filter(has=p.locator("input[name=first_name]")).first
+        problems = [x for x in (self.set_field(scope, n, k, v) for n, k, v in register_plan(form) if v) if x]
+        try:
+            cb = scope.locator("input[name=terms_of_service]")
+            if cb.count() and not cb.first.is_checked():
+                cb.first.check()  # lalabas ang Terms modal: AGREE (automatic)
+                self.settle(2)
+        except Exception:
+            pass
+        return problems
+
+    def fill_profile(self, form: dict) -> list[str]:
+        scope = self.page.locator("body")
+        return [x for x in (self.set_field(scope, n, k, v) for n, k, v in profile_plan(form)) if x]
+
+    # ---- pages ----
+    def logged_in(self) -> bool:
+        return any(x in self.page.url for x in ("/profile", "/appointment", "/transactions"))
+
+    def profile_done(self) -> bool:
+        t = self.text().upper()
+        return "APPLICATION TYPE" in t and self.page.locator("input[name=bplace]:visible").count() == 0
+
+    def pick_branch(self, form: dict) -> bool:
+        p = self.page
+        ctl = p.locator(".Select-control").first
+        ctl.click(timeout=15000)
+        inp = p.locator(".Select-input input").first
+        inp.fill("")
+        inp.type(form.get("branchSearch") or form.get("branch") or "", delay=60)
+        p.wait_for_timeout(1500)
+        opts = p.locator(".Select-option")
+        idx = branch_pick(opts.all_inner_texts(), form.get("branch") or "")
+        if idx is None:
+            return False
+        opts.nth(idx).click()
+        p.wait_for_timeout(800)
+        return True
+
+    def branch_chosen(self) -> bool:
+        return self.page.locator(".Select-value-label").count() > 0
+
+
+def process(nb: Nbi, q: NbiQueue, item: dict):
+    f = item.get("nbiForm") or {}
+    name = item.get("customerName", "")
+    p = nb.page
+    stop_btn = {"id": "stop", "label": "STOP", "color": "#595959"}
+    err_btn = {"id": "error", "label": "ERROR (send to ERP)", "color": "#C00000"}
+    nb.log(f"NBI: {name}")
+
+    # 1) Register (bagong account). Kapag may account na: encoder ang magsa-sign in.
+    if not nb.logged_in():
+        p.goto(SITE + "/", wait_until="domcontentloaded", timeout=90000)
+        nb.settle(4)
+        problems = nb.fill_register(f)
+        warn = ("<div style='background:#FFF4CE;padding:6px;margin:6px 0;border-radius:6px'><b>Check:</b><br>"
+                + "<br>".join(esc(x) for x in problems) + "</div>") if problems else ""
+        a = nb.wait_action(
+            f"reg-{item['id']}", "NBI: Register",
+            f"<b>{esc(name)}</b>{warn}<ol style='padding-left:18px;margin:6px 0'>"
+            "<li>Type the <b>Password</b> and <b>Confirm Password</b>.</li>"
+            "<li>Answer the <b>reCAPTCHA</b>, then press <b>SIGN UP</b>.</li>"
+            "<li>Type the <b>OTP</b> from the customer's SMS, then <b>SUBMIT</b>.</li>"
+            "<li>Open the activation email (<b>support@nbi-clearance.com</b>, in all.mail@primadz.com) and click "
+            "<b>Activate Account</b> right away (it expires in about 10 minutes).</li>"
+            "<li><b>Sign in</b> here with the email and password.</li></ol>"
+            "If the email already has an NBI account, just <b>sign in</b>. The program continues by itself after sign in.<hr>"
+            + summary_html(item),
+            [err_btn, stop_btn], done=nb.logged_in)
+        if a == "error":
+            q.result(item["id"], "ERROR", "; ".join(problems) or "Stopped by the encoder at Register")
+            return
+    nb.settle(3)
+
+    # 2) Profile
+    if "/profile" not in p.url:
+        p.goto(SITE + "/profile", wait_until="domcontentloaded", timeout=90000)
+        nb.settle(3)
+    if not nb.profile_done():
+        problems = nb.fill_profile(f)
+        nb.click("SAVE INFORMATION")
+        nb.settle(2)
+        warn = ("<div style='background:#FFF4CE;padding:6px;margin:6px 0;border-radius:6px'><b>Check:</b><br>"
+                + "<br>".join(esc(x) for x in problems) + "</div>") if problems else ""
+        a = nb.wait_action(
+            f"prof-{item['id']}", "NBI: Check the profile",
+            f"<b>{esc(name)}</b>{warn}Check the details in <b>PROFILE PREVIEW</b>. If correct, press <b>SUBMIT</b> "
+            "(if there is no preview, press <b>SAVE INFORMATION</b>). The program continues by itself.<hr>"
+            + summary_html(item),
+            [{"id": "next", "label": "NEXT (profile submitted)", "color": "#1F3864"}, err_btn, stop_btn],
+            done=nb.profile_done)
+        if a == "error":
+            q.result(item["id"], "ERROR", "; ".join(problems) or "Stopped by the encoder at Profile")
+            return
+
+    # 3) Appointment: NBI branch
+    p.goto(SITE + "/appointment", wait_until="domcontentloaded", timeout=90000)
+    nb.settle(4)
+    if not nb.branch_chosen():
+        try:
+            picked = nb.pick_branch(f)
+        except Exception:
+            picked = False
+        if not picked:
+            a = nb.wait_action(
+                f"branch-{item['id']}", "NBI: Pick the branch",
+                f"<b>{esc(name)}</b><br>Pick <b>{esc(f.get('branch'))}</b> in <b>Select NBI Branch</b>. "
+                "The program continues by itself.", [err_btn, stop_btn], done=nb.branch_chosen)
+            if a == "error":
+                q.result(item["id"], "ERROR", f"NBI branch not found: {f.get('branch')}")
+                return
+    nb.settle(2)
+
+    # 4) GCash + Proceed (lalabas ang QR at Reference #). Hindi nagbabayad ang program.
+    def qr_shown() -> bool:
+        return bool(find_reference(nb.text())) and "PAYMENT" in nb.text().upper()
+
+    if not qr_shown():
+        nb.click("GCASH")
+        nb.settle(2)
+        nb.click("PROCEED", r"REMINDER")
+        for _ in range(30):
+            if qr_shown():
+                break
+            nb.page.wait_for_timeout(700)
+    if qr_shown():
+        q.result(item["id"], "QR_READY", "Pay PHP 160 with GCash (QR on the encoder's screen)")
+        nb.log(f"QR ready: {name}")
+    a = nb.wait_action(
+        f"pay-{item['id']}", "NBI: Pay with GCash",
+        f"<b>{esc(name)}</b><br>"
+        + ("" if qr_shown() else "<div style='background:#FFF4CE;padding:6px;border-radius:6px'>Press <b>GCash</b>, "
+           "then <b>Proceed</b>, to show the QR.</div>")
+        + "Scan the <b>QR</b> or use the <b>Reference Number</b> in the <b>GCash app</b> (total <b>PHP 160.00</b>). "
+        "The program never pays. When paid, press <b>PAID</b>.",
+        [{"id": "paid", "label": "PAID", "color": "#2E7D32"},
+         {"id": "later", "label": "PAY LATER (next client)", "color": "#1F3864"}, err_btn, stop_btn])
+    if a == "paid":
+        q.result(item["id"], "PAID", "Paid (GCash)")
+        nb.log(f"PAID: {name}")
+    elif a == "later":
+        q.result(item["id"], "QR_READY", "Not paid yet: mark PAID in the ERP when paid")
+        nb.log(f"Pay later: {name}")
+    elif a == "error":
+        q.result(item["id"], "ERROR", "Stopped by the encoder at Payment")
+
+
+# ---------------------------------------------------------------------------
+# Takbo
+# ---------------------------------------------------------------------------
+def launch(pw, here: Path):
+    """Naka-install na Google Chrome (pumapasa roon ang reCAPTCHA); Edge kapag walang Chrome."""
+    for channel in (["chrome"] if sys.platform == "darwin" else ["chrome", "msedge"]):
+        try:
+            ctx = pw.chromium.launch_persistent_context(
+                str(here / "nbi-profile"), channel=channel, headless=False, no_viewport=True,
+                args=["--start-maximized"])
+            ctx.on("page", lambda pg: pg.on("dialog", lambda d: None))
+            return ctx
+        except Exception as e:
+            print(f"Hindi mabuksan ang {channel}: {str(e).splitlines()[0]}")
+    return None
+
+
+def hold_single_instance(here: Path) -> bool:
+    import threading
+    lock = here / LOCK_NAME
+    try:
+        if lock.exists() and time.time() - lock.stat().st_mtime < 90:
+            return False
+        lock.write_text(str(datetime.now()), encoding="utf-8")
+    except OSError:
+        return True
+
+    def touch():
+        while True:
+            time.sleep(30)
+            try:
+                lock.write_text(str(datetime.now()), encoding="utf-8")
+            except OSError:
+                pass
+    threading.Thread(target=touch, daemon=True).start()
+    return True
+
+
+def main():
+    here = Path(__file__).resolve().parent
+    if not hold_single_instance(here):
+        print("Bukas na ang NBI encoder sa ibang window.")
+        time.sleep(5)
+        return
+    cfg = load_config(here)
+    runner_id = str(cfg.get("runner_id") or cfg.get("encoder_name") or "")
+    if not (cfg.get("erp_url") and cfg.get("runner_token") and runner_id):
+        print("[X] Kulang ang config.json (erp_url, runner_token, runner_id). Patakbuhin muna ang run.bat / run.command.")
+        time.sleep(10)
+        return
+    print(f"NBI Clearance Smart Encoder bersyon {VERSION} (PC: {runner_id})")
+    q = NbiQueue(cfg["erp_url"], cfg["runner_token"], runner_id, str(cfg.get("branch", "")).upper())
+    log_dir = here / "logs"
+    log_dir.mkdir(exist_ok=True)
+    log_file = log_dir / f"nbi_{datetime.now():%Y%m%d}.log"
+
+    def log(msg: str):
+        line = f"{datetime.now():%H:%M:%S} {msg}"
+        print(line)
+        with open(log_file, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        ctx = page = nb = None
+        idle_since = None
+        waiting = False
+
+        def close_browser():
+            nonlocal ctx, page, nb
+            if ctx is not None:
+                try:
+                    ctx.close()
+                except Exception:
+                    pass
+            ctx = page = nb = None
+
+        try:
+            while True:
+                try:
+                    item = q.claim()
+                except Exception as e:
+                    log(f"Hindi makuha ang pila ng NBI sa ERP (susubukan ulit): {e}")
+                    time.sleep(POLL_SECONDS * 3)
+                    continue
+                if not item:
+                    if ctx is not None and idle_since and time.time() - idle_since > IDLE_CLOSE_SECONDS:
+                        close_browser()
+                        log("Isinara ang NBI browser (wala nang nakapila).")
+                    if not waiting:
+                        log("Naghihintay ng NPC + NBI (pagkatapos ng PNP sa PC na ito)...")
+                        waiting = True
+                    time.sleep(POLL_SECONDS)
+                    continue
+                waiting = False
+                idle_since = None
+                # Bawat client: bagong browser (ang login ng NBI ay nasa tab lang, at iba-iba ang account)
+                close_browser()
+                ctx = launch(pw, here)
+                if ctx is None:
+                    q.result(item["id"], "ERROR", "Cannot open Google Chrome on this PC (install Google Chrome).")
+                    log("[X] Hindi mabuksan ang Google Chrome. I-install ito.")
+                    time.sleep(POLL_SECONDS * 3)
+                    continue
+                page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                nb = Nbi(page, log)
+                try:
+                    process(nb, q, item)
+                except StopAll as e:
+                    if "Isinara" in str(e):
+                        q.result(item["id"], "ERROR", "The NBI browser was closed before it finished; press Retry in the ERP.")
+                        log(f"Isinara ang browser: {item.get('customerName', '')}")
+                        close_browser()
+                        continue
+                    q.result(item["id"], "PENDING", "")
+                    raise
+                except Exception as e:
+                    msg = str(e).splitlines()[0][:300]
+                    log(f"ERROR: {msg}")
+                    try:
+                        page.screenshot(path=str(log_dir / f"nbi_error_{datetime.now():%H%M%S}.png"))
+                    except Exception:
+                        pass
+                    q.result(item["id"], "ERROR", msg)
+                idle_since = time.time()
+        except (StopAll, KeyboardInterrupt) as e:
+            print("Itinigil:", e)
+        finally:
+            close_browser()
+            try:
+                (here / LOCK_NAME).unlink()
+            except OSError:
+                pass
+
+
+if __name__ == "__main__":
+    main()
