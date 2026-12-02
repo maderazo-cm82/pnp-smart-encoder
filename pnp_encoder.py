@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.2.10"
+VERSION = "2026.12.2.11"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -1522,6 +1522,11 @@ class Encoder:
         self.log(rec, "Registration", "may account na ang email", site_msg)
         self.click_ok(page, timeout=3)
         ok, err = self.try_login(page, rec, timeout=40)
+        if not ok and re.search(r"invalid\s+email\s+or\s+password|incorrect|invalid", err or "", re.I):
+            # Iba ang password ng lumang account: palitan ng office password gamit ang Forgot Password + webmail
+            self.click_ok(page, timeout=2)
+            if self.reset_password(page, rec):
+                ok, err = self.try_login(page, rec, timeout=40)
         if not ok:
             suggestion = alt_email_for(rec.get("Email"), rec.birthdate) or ""
             if suggestion.lower() == rec.get("Email").lower():
@@ -1563,6 +1568,103 @@ class Encoder:
                                  "Remarks / Error": "May account na sa pnpclearance.ph (Email already exists); "
                                                     "in-update ang profile",
                                  "Approved At": datetime.now(PH_TZ).strftime("%Y-%m-%d %H:%M")})
+
+    RESET_MAIL_RE = re.compile(r"forgot\s+password|password\s+reset|reset\s+(your\s+)?password", re.I)
+    RESET_LINK_RE = re.compile(r"change\s+your\s+password|reset\s+(your\s+)?password|click\s+here", re.I)
+
+    def reset_password(self, page, rec: Record) -> bool:
+        """Forgot Password ng pnpclearance.ph → email sa all.mail@primadz.com (webmail, catch-all) → sinusuri ang
+        email at pangalan kung tugma sa ERP → "Click here to change your password" → office password.
+        True kapag napalitan. Ang password ay hindi ini-log."""
+        import webmail as wm
+        email, pw = rec.get("Email"), rec.get("Password")
+        self.status(page, rec, "Pagpalit ng password", "Forgot Password → webmail → office password")
+        # 1) Forgot Password
+        try:
+            page.goto(f"{BASE}/signin", wait_until="domcontentloaded")
+            self.click_ok(page, timeout=1)
+            page.get_by_text(re.compile(r"forgot\s+password", re.I)).first.click(timeout=15000)
+            box = page.locator("input[type=email]:visible, input[placeholder*=mail i]:visible").first
+            box.wait_for(timeout=20000)
+            box.fill(email)
+            page.get_by_role("button", name=re.compile(r"reset\s+password", re.I)).first.click(timeout=10000)
+            end = time.time() + 20
+            msg = ""
+            while time.time() < end:
+                msg = self.page_errors(page)
+                if msg:
+                    break
+                time.sleep(0.4)
+            self.log(rec, "Forgot Password", "ipinadala", msg)
+            self.click_ok(page, timeout=3)
+            if re.search(r"limit|too many|exceed|3 times", msg, re.I):
+                self.log(rec, "Forgot Password", "hindi na puwede ngayong araw", msg)
+                return False
+        except Exception as e:
+            self.log(rec, "Forgot Password", "pumalya", str(e).splitlines()[0][:150])
+            return False
+        mail = chg = None
+        try:
+            # 2) Webmail (all.mail@primadz.com, office password)
+            mail = page.context.new_page()
+            if not wm.login(mail, pw):
+                self.log(rec, "Webmail", "hindi maka-login", wm.WEBMAIL_USER)
+                return False
+            # 3) Hanapin ang Forgot Password email ng applicant (hinihintay hanggang 2 minuto)
+            found = False
+            end = time.time() + 120
+            while time.time() < end and not found:
+                wm.search(mail, email)
+                if wm.open_message(mail, self.RESET_MAIL_RE, timeout=8):
+                    text = wm.all_text(mail)
+                    name_ok = all(wm.norm_name(x) in wm.norm_name(text)
+                                  for x in (rec.get("Given Name"), rec.get("Surname")) if x)
+                    if email.lower() in text.lower() and name_ok:
+                        found = True
+                        break
+                    self.log(rec, "Webmail", "hindi tugma ang email/pangalan sa nabuksang email; hinahanap ulit")
+                mail.wait_for_timeout(8000)
+            if not found:
+                self.log(rec, "Webmail", "walang Forgot Password email para sa applicant")
+                return False
+            link = wm.find_link(mail, self.RESET_LINK_RE)
+            if not link:
+                self.log(rec, "Webmail", "walang change password link sa email")
+                return False
+            # 4) Palitan ng office password
+            chg = page.context.new_page()
+            chg.goto(link, wait_until="domcontentloaded", timeout=60000)
+            pws = chg.locator("input[type=password]:visible")
+            pws.first.wait_for(timeout=30000)
+            for i in range(pws.count()):
+                pws.nth(i).fill(pw)
+            chg.get_by_role("button", name=re.compile(r"change|reset|update|submit|save|confirm", re.I)).first.click()
+            end = time.time() + 30
+            done = False
+            while time.time() < end:
+                t = (self.page_errors(chg) + " " + chg.url).lower()
+                if re.search(r"success|changed|updated|signin", t):
+                    done = True
+                    break
+                if re.search(r"expired|invalid|error", self.page_errors(chg), re.I):
+                    break
+                time.sleep(0.5)
+            self.log(rec, "Change password", "OK" if done else "hindi sigurado", self.page_errors(chg))
+            self.click_ok(chg, timeout=2)
+            return done
+        except Exception as e:
+            self.log(rec, "Change password", "pumalya", str(e).splitlines()[0][:150])
+            return False
+        finally:
+            for t in (chg, mail):
+                try:
+                    t and t.close()
+                except Exception:
+                    pass
+            try:
+                page.bring_to_front()
+            except Exception:
+                pass
 
     def reencode_new_account(self, page, rec: Record, new_email: str):
         """RE-ENCODE: bagong account sa pnpclearance.ph gamit ang alternate email at ang parehong details galing
