@@ -47,7 +47,7 @@ def fake_process(nb, q, item):
 here = Path(tempfile.mkdtemp())
 cfg = {"erp_url": "http://x", "runner_token": "t" * 30, "branch": "san_pablo"}
 logs = []
-with mock.patch.object(ne, "launch", lambda pw, h, slot=0: FakeCtx()), \
+with mock.patch.object(ne, "launch", lambda pw, h, slot=0, slow_mo=0: FakeCtx()), \
      mock.patch.object(ne, "process", fake_process), \
      mock.patch.object(ne.NbiQueue, "claim", claim), \
      mock.patch.object(ne.NbiQueue, "result", lambda self, i, st, rem="": results.append((i, st))), \
@@ -116,7 +116,7 @@ def proc2(nb, q, item):
 
 
 busy, bl = set(), threading.Lock()
-with mock.patch.object(ne, "launch", lambda pw, h, slot=0: FakeCtx()), \
+with mock.patch.object(ne, "launch", lambda pw, h, slot=0, slow_mo=0: FakeCtx()), \
      mock.patch.object(ne, "process", proc2), mock.patch.object(ne.NbiQueue, "claim", claim2), \
      mock.patch.object(ne.NbiQueue, "result", lambda *a, **k: None), mock.patch.object(ne, "POLL_SECONDS", 0):
     qq = ne.NbiQueue("http://x", "t", "PC1")
