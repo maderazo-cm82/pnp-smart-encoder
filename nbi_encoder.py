@@ -493,21 +493,25 @@ class Nbi:
         wm = self._webmail
         if wm is None or wm.is_closed():
             return
-        # 1) Login: all.mail@primadz.com + password ng office (naaalala ng Chrome profile pagkatapos)
-        pw = wm.locator("input[type=password]:visible")
-        if pw.count() and self.mail_password:
-            user = wm.locator("input[type=email]:visible, input[name*=user i]:visible, input[name*=email i]:visible, "
-                              "input[name*=login i]:visible").first
-            if user.count():
-                user.fill(self.mail_user)
-            pw.first.fill(self.mail_password)
-            btn = wm.locator("button[type=submit]:visible, input[type=submit]:visible").or_(
-                wm.get_by_role("button", name=re.compile(r"^(log ?in|sign ?in|continue)$", re.I))).first
-            if btn.count():
-                btn.click()
-            else:
-                pw.first.press("Enter")
-            self._mail_step = "search"
+        # 1) Login: all.mail@primadz.com + password ng office, ISANG beses lang (dati: inuulit bawat 1.5s habang
+        #    nakikita ang password field, kaya puwedeng ma-lock ng Hostinger ang mailbox)
+        import webmail as _wmod
+        if self._mail_step not in ("gave-up", "activating") and wm.locator("input[type=password]:visible").count():
+            if not getattr(self, "_login_submitted", False):
+                res = _wmod.submit_once(wm, self.mail_password)
+                if res != "submitted":
+                    self._mail_step = "gave-up"
+                    self.log(f"Webmail: hindi nag-login ({res}); ang encoder na ang bahala sa webmail tab.")
+                    return
+                self._login_submitted, self._login_at = True, time.time()
+                self._mail_step = "search"
+                return
+            err = _wmod.login_error(wm)
+            if err or time.time() - getattr(self, "_login_at", 0) > _wmod.POST_SUBMIT_SECONDS:
+                why = err or "pumalya ang login"
+                _wmod._trip(why)
+                self._mail_step = "gave-up"
+                self.log(f"Webmail: {why}. Hindi na uulitin; ang encoder na ang bahala sa webmail tab.")
             return
         if self._mail_step in ("gave-up", "activating"):
             return  # tapos na (o ang encoder na ang bahala)

@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.2.16"
+VERSION = "2026.12.2.17"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -1645,7 +1645,7 @@ class Encoder:
             # 2) Webmail (all.mail@primadz.com, office password)
             mail = page.context.new_page()
             if not wm.login(mail, pw):
-                self.log(rec, "Webmail", "hindi maka-login", wm.WEBMAIL_USER)
+                self.log(rec, "Webmail", "hindi maka-login", f"{wm.WEBMAIL_USER}: {wm.LAST_ERROR}")
                 return False
             # 3) Hanapin ang Forgot Password email ng applicant (hinihintay hanggang 2 minuto)
             found = False
