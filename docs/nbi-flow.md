@@ -166,9 +166,9 @@ Kapag **Gender = FEMALE** at ang Civil Status ay **MARRIED, SEPARATED, WIDOW, WI
   | `first_name` | First Name (+ qualifier) |
   | `last_name` (Apelyido ng dalaga) | **Middle Name** ng ERP (apelyido noong pagkadalaga) |
   | `husband_last_name` (Husband's Surname) | **Surname** ng ERP (apelyido ng asawa) |
-  | `middle_name` | **apelyido noong pagkadalaga ng ina** → Mother's Surname sa ERP |
+  | `middle_name` | **bagong input sa ERP: "Gitnang apelyido noong pagkadalaga"** (para sa babaeng may asawa / dating may asawa) |
 
-  Tiyaking apelyido noong pagkadalaga ang Mother's Surname sa ERP (hindi apelyido ng asawa ng ina).
+  (Desisyon ni Christian 2026-12-02: hiwalay na input box ito, hindi kinukuha sa Mother's Surname.)
 
 ### Activation email (para sa Hostinger Mail API)
 - **From:** `NBI Online Services <support@nbi-clearance.com>`
@@ -288,6 +288,7 @@ Mayroon na sa ERP (galing PNP): pangalan, qualifier, gender, civil status, birth
 4. **Spouse Birth Place** (kapag MARRIED).
 5. **NBI Branch**: San Pablo = automatic; Cabuyao = dropdown na may 3 option (walang default).
 6. **NBI Occupation** (text input box, para sa NBI lang).
+6a. **Gitnang apelyido noong pagkadalaga** (text, required kapag FEMALE at hindi SINGLE / SINGLE PARENT). Sa NBI: Middle Name; ang Middle Name ng ERP ay magiging "Apelyido ng dalaga", at ang Surname ng ERP ay "Husband's Surname".
 7. Gawing **required** kapag NPC + NBI: Father at Mother name (o `NA`), NBI Occupation, at Spouse name kapag MARRIED (opsyonal ang mga ito sa NPC).
 8. Status: button na **PAID** (walang Reference #).
 

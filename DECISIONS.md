@@ -99,6 +99,7 @@
   - ERP: pagpili ng **NPC** o **NPC + NBI** sa Encode (dagdag na tanong para sa NBI; tingnan ang listahan sa docs).
   - **Address at mga Birth Place sa NBI:** walang comma at special character, `Ñ` → `N`, `-` → space. Birth Place = City/Municipality Province. Father/Mother/Spouse Name = buong pangalan (First Middle Surname); bagong input sa ERP ang Father/Mother/Spouse Birth Place.
   - **Dropdown sa NBI:** Complexion laging `FAIR`; Education at Religion ayon sa napili sa ERP form (NPC), itinutugma sa NBI; Widow → `WIDOW` (lalaki man); Occupation = **bagong text input sa ERP para sa NBI**. Pangalan: `FIRST MIDDLE SURNAME`, walang comma.
+  - **Babaeng may asawa (o dating may asawa) sa NBI register:** may "Apelyido ng dalaga" + "Husband's Surname". Mula sa ERP: Middle Name → Apelyido ng dalaga, Surname → Husband's Surname, at **bagong input "Gitnang apelyido noong pagkadalaga"** → Middle Name ng NBI.
   - **NBI branch:** San Pablo POS → `SAN PABLO LAGUNA`; Cabuyao POS → Victory Mall (Sta. Rosa), `LIANAS CALAMBA` o Sta. Rosa District Office (pinapalitan ang "Iba pa").
   - reCAPTCHA: pumasa sa **naka-install na Chrome** (`channel="chrome"`). Login ay nasa sessionStorage: iisang tab hanggang matapos.
 - Susunod: gumawa ng isang **totoong account kasama ang encoder** (sariling number ng customer o staff) para makita ang branch list, calendar, Type of ID at Reference #. Hihinto bago magbayad. Pagkatapos: idagdag sa ERP ang mga bagong tanong para sa NBI.
