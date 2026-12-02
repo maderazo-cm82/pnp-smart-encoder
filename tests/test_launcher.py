@@ -24,6 +24,33 @@ def test_mac_app_bundle():
     assert any("com.apple.quarantine" in " ".join(c.args[0]) for c in run.call_args_list), "removes the download mark"
 
 
+def test_windows_shortcut_vbscript_first():
+    here = Path(tempfile.mkdtemp()); home = Path(tempfile.mkdtemp()); (home / "Desktop").mkdir()
+    calls = []
+    def fake_run(cmd, env=None, **k):
+        calls.append(cmd[0])
+        if cmd[0] == "cscript":
+            Path(env["LNK"]).write_bytes(b"lnk")
+    with mock.patch.object(pe.sys, "platform", "win32"), mock.patch.object(pe.Path, "home", return_value=home), \
+         mock.patch("subprocess.run", fake_run):
+        made = pe.ensure_launcher(here)
+    assert made.endswith("Smart Encoder.lnk") and calls == ["cscript"], calls
+    assert not (here / "make_shortcut.vbs").exists(), "temporary script removed"
+
+
+def test_windows_shortcut_failure_is_quiet_next_time():
+    here = Path(tempfile.mkdtemp()); home = Path(tempfile.mkdtemp()); (home / "Desktop").mkdir()
+    def slow(cmd, env=None, timeout=None, **k):
+        import subprocess
+        raise subprocess.TimeoutExpired(cmd, timeout)
+    with mock.patch.object(pe.sys, "platform", "win32"), mock.patch.object(pe.Path, "home", return_value=home), \
+         mock.patch("subprocess.run", slow):
+        assert pe.ensure_launcher(here) == ""
+        assert (here / "launcher.failed").read_text() == pe.VERSION
+        with mock.patch("subprocess.run") as again:
+            assert pe.ensure_launcher(here) == "" and not again.called, "not retried in the same version"
+
+
 def test_single_primeone_window():
     here = Path(tempfile.mkdtemp())
     assert po.hold_single_instance(here) is True
@@ -37,5 +64,7 @@ def test_single_primeone_window():
 
 if __name__ == "__main__":
     test_mac_app_bundle(); print("ok test_mac_app_bundle")
+    test_windows_shortcut_vbscript_first(); print("ok test_windows_shortcut_vbscript_first")
+    test_windows_shortcut_failure_is_quiet_next_time(); print("ok test_windows_shortcut_failure_is_quiet_next_time")
     test_single_primeone_window(); print("ok test_single_primeone_window")
     print("PASS test_launcher")

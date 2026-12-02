@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.1.8"
+VERSION = "2026.12.2.1"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -2346,6 +2346,11 @@ def ensure_launcher(here: Path) -> str:
     Ginagawa ito mismo sa PC (hindi dina-download), kaya walang babala ng Windows/Mac sa pagbukas.
     Ibinabalik ang path ng ginawa ('' kapag wala o may problema)."""
     import subprocess
+    try:
+        if (here / "launcher.failed").read_text(encoding="utf-8").strip() == VERSION:
+            return ""
+    except OSError:
+        pass
     home = Path.home()
     desktop = next((d for d in (home / "Desktop", home / "OneDrive" / "Desktop") if d.is_dir()), None)
     if desktop is None:
@@ -2355,14 +2360,40 @@ def ensure_launcher(here: Path) -> str:
             lnk = desktop / f"{APP_NAME}.lnk"
             if lnk.exists():
                 return str(lnk)
-            ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK);"
-                  "$s.TargetPath=$env:TARGET;$s.WorkingDirectory=$env:WORKDIR;"
-                  "$s.IconLocation=$env:ICON;$s.Description='PNP at TPL Smart Encoder';$s.Save()")
             env = dict(os.environ, LNK=str(lnk), TARGET=str(here / "run.bat"), WORKDIR=str(here),
                        ICON=str(here / "assets" / "icon.ico"))
-            subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
-                           env=env, check=True, capture_output=True, timeout=30)
-            return str(lnk)
+            # 1) VBScript (mabilis, kasama sa Windows); 2) PowerShell (mas mabagal sa ilang PC)
+            vbs = here / "make_shortcut.vbs"
+            vbs.write_text(
+                'Set e = CreateObject("WScript.Shell").Environment("PROCESS")\r\n'
+                'Set s = CreateObject("WScript.Shell").CreateShortcut(e("LNK"))\r\n'
+                's.TargetPath = e("TARGET")\r\ns.WorkingDirectory = e("WORKDIR")\r\n'
+                's.IconLocation = e("ICON")\r\ns.Description = "PNP at TPL Smart Encoder"\r\ns.Save\r\n',
+                encoding="ascii")
+            attempts = [
+                (["cscript", "//nologo", "//B", str(vbs)], 60),
+                (["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                  "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK);"
+                  "$s.TargetPath=$env:TARGET;$s.WorkingDirectory=$env:WORKDIR;"
+                  "$s.IconLocation=$env:ICON;$s.Description='PNP at TPL Smart Encoder';$s.Save()"], 120),
+            ]
+            last = ""
+            try:
+                for cmd, limit in attempts:
+                    try:
+                        subprocess.run(cmd, env=env, capture_output=True, timeout=limit)
+                    except Exception as e:
+                        last = str(e).splitlines()[0]
+                    if lnk.exists():
+                        return str(lnk)
+            finally:
+                try:
+                    vbs.unlink()
+                except OSError:
+                    pass
+            raise RuntimeError((last or "hindi pinayagan ng Windows") + ". Gawin nang mano-mano: right-click ang "
+                               "run.bat > Send to > Desktop (create shortcut); sa Properties > Change Icon, "
+                               "piliin ang assets\\icon.ico.")
         if sys.platform == "darwin":
             # Alisin ang "downloaded" na marka sa sariling folder ng program (walang "cannot verify" na babala)
             subprocess.run(["xattr", "-dr", "com.apple.quarantine", str(here)], capture_output=True, timeout=30)
@@ -2390,6 +2421,10 @@ def ensure_launcher(here: Path) -> str:
             return str(app)
     except Exception as e:
         print(f"[!] Hindi magawa ang {APP_NAME} sa Desktop: {e}")
+        try:  # huwag nang subukan ulit sa bersyong ito (mano-mano na lang)
+            (here / "launcher.failed").write_text(VERSION, encoding="utf-8")
+        except OSError:
+            pass
     return ""
 
 
@@ -2430,9 +2465,9 @@ def main():
     cfg = load_config(here)
     print(f"PNP Smart Encoder bersyon {VERSION}")
     self_update(cfg, here)
-    made = ensure_launcher(here)
-    if made:
-        print(f"Desktop: {APP_NAME} ({made})")
+    # Sa likod ginagawa (hindi pinapatagal ang pagbukas ng program kahit mabagal ang PC)
+    import threading as _th
+    _th.Thread(target=ensure_launcher, args=(here,), daemon=True, name="desktop-launcher").start()
     # Isang pindot: kasama ang PrimeOne (TPL) sa PC na nakatoka rito (isang beses itatanong)
     if cfg and "run_primeone" not in cfg and sys.stdin and sys.stdin.isatty():
         try:

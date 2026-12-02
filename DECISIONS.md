@@ -174,3 +174,6 @@
 - Walang browser habang naghihintay ang PrimeOne program. Kapag pinindot ang Encode sa ERP (TPL POS and Database), saka bubukas ang PrimeOne at diretso sa automation (login ng encoder kung kailangan). Isinasara kapag wala nang nakapila nang 60s; bubukas ulit sa susunod na Encode.
 - Kapag isinara ng encoder ang browser bago matapos: Error sa ERP ("i-Encode ulit"), hindi na uulit nang kusa; tuloy ang program. STOP sa panel: hinto ang program, ibinabalik sa pila ang client.
 - Test: `tests/test_primeone_ondemand.py`.
+
+## Shortcut sa Windows: mas matibay (2026-12-02, bersyon 2026.12.2.1)
+- Sa isang PC, inabot ng mahigit 30s ang PowerShell kaya hindi nagawa ang "Smart Encoder" sa Desktop. Ngayon: VBScript (cscript) muna, PowerShell kapag pumalya; ginagawa sa likod (hindi na pinapatagal ang pagbukas). Kapag pumalya pa rin: may mano-manong hakbang sa mensahe (run.bat > Send to > Desktop; Change Icon > assets\icon.ico), at hindi na susubukan ulit sa parehong bersyon (`launcher.failed`).
