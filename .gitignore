@@ -26,5 +26,5 @@ primeone-profile/
 primeone.lock
 launcher.failed
 make_shortcut.vbs
-nbi-profile/
+nbi-profile*/
 nbi.lock

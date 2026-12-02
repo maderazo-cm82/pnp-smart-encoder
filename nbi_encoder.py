@@ -149,9 +149,9 @@ class NbiQueue:
         self.runner_id = runner_id
         self.branch = branch
 
-    def claim(self) -> dict | None:
+    def claim(self, exclude: list | None = None) -> dict | None:
         r = http_json("POST", f"{self.base}/api/pnp-runner/nbi/claim", self.token,
-                      {"runnerId": self.runner_id, "branch": self.branch})
+                      {"runnerId": self.runner_id, "branch": self.branch, "excludeIds": list(exclude or [])})
         return r.get("item")
 
     def result(self, item_id: str, stage: str, remarks: str = ""):
@@ -310,9 +310,70 @@ class Nbi:
             return f"{name}: {str(e).splitlines()[0][:80]}"
         return None
 
+    def wait_for_field(self, css: str, seconds: float = 60) -> bool:
+        """Hinihintay na lumabas ang form (mabagal minsan ang NBI site), habang pinipindot ang mga popup."""
+        end = time.time() + seconds
+        while time.time() < end:
+            self.auto_modals()
+            try:
+                if self.page.locator(css).count() > 0:
+                    self.page.wait_for_timeout(800)  # para matapos ang render ng React
+                    return True
+            except Exception:
+                pass
+            self.page.wait_for_timeout(500)
+        return False
+
+    def blank(self, name: str) -> bool:
+        """Nakikita ang field pero blangko (hal. lumabas lang ngayon ang form, o ni-reload ang page)."""
+        try:
+            loc = self.page.locator(f"input[name={name}]:visible")
+            return loc.count() > 0 and loc.first.input_value().strip() == ""
+        except Exception:
+            return False
+
+    def read_values(self, scope, names: list[str]) -> dict:
+        out = {}
+        for n in names:
+            loc = scope.locator(f"[name={n}]")
+            try:
+                out[n] = loc.first.input_value() if loc.count() else None
+            except Exception:
+                out[n] = None
+        return out
+
     def fill_register(self, form: dict) -> list[str]:
         p = self.page
-        scope = p.locator("form").filter(has=p.locator("input[name=first_name]")).first
+        if p.locator("input[name=first_name]").count() == 0:
+            self.panel("loading", "NBI: Loading", "Waiting for the NBI page to load. The program fills the form by itself.", [])
+        if not self.wait_for_field("input[name=first_name]"):
+            return ["Register form not found on the page (slow site?). The program fills it as soon as it appears."]
+        forms = p.locator("form").filter(has=p.locator("input[name=first_name]"))
+        scope = forms.first if forms.count() else p.locator("body")
+        problems = self._fill_register_once(scope, form)
+        # Suriin kung napunan talaga (minsan binubura ng React ang value pagka-render); ulitin ang kulang
+        plan = [(n, k, v) for n, k, v in register_plan(form) if v and k == "text"]
+        got = self.read_values(scope, [n for n, _, _ in plan])
+        missing = [(n, k, v) for n, k, v in plan if (got.get(n) or "").strip().upper() != str(v).strip().upper()]
+        if missing:
+            p.wait_for_timeout(1000)
+            for n, k, v in missing:
+                self.set_field(scope, n, k, v)
+            got = self.read_values(scope, [n for n, _, _ in missing])
+            still = [n for n, k, v in missing if (got.get(n) or "").strip().upper() != str(v).strip().upper()]
+            if still:
+                problems.append("Not filled: " + ", ".join(still) + " (type them)")
+        try:
+            cb = scope.locator("input[name=terms_of_service]")
+            if cb.count() and not cb.first.is_checked():
+                cb.first.check()  # lalabas ang Terms modal: AGREE (automatic)
+                self.settle(2)
+        except Exception:
+            pass
+        return problems
+
+    def _fill_register_once(self, scope, form: dict) -> list[str]:
+        p = self.page
         problems = []
         for n, k, v in register_plan(form):
             if not v:
@@ -325,18 +386,21 @@ class Nbi:
             x = self.set_field(scope, n, k, v)
             if x:
                 problems.append(x)
-        try:
-            cb = scope.locator("input[name=terms_of_service]")
-            if cb.count() and not cb.first.is_checked():
-                cb.first.check()  # lalabas ang Terms modal: AGREE (automatic)
-                self.settle(2)
-        except Exception:
-            pass
         return problems
 
     def fill_profile(self, form: dict) -> list[str]:
+        if self.page.locator("input[name=bplace]").count() == 0:
+            self.panel("loading", "NBI: Loading", "Waiting for the profile page to load. The program fills it by itself.", [])
+        if not self.wait_for_field("input[name=bplace]"):
+            return ["Profile form not found on the page (slow site?). The program fills it as soon as it appears."]
         scope = self.page.locator("body")
-        return [x for x in (self.set_field(scope, n, k, v) for n, k, v in profile_plan(form)) if x]
+        problems = [x for x in (self.set_field(scope, n, k, v) for n, k, v in profile_plan(form)) if x]
+        texts = [(n, v) for n, k, v in profile_plan(form) if k == "text"]
+        got = self.read_values(scope, [n for n, _ in texts])
+        retry = [(n, v) for n, v in texts if got.get(n) is not None and got[n].strip() == ""]
+        for n, v in retry:
+            self.set_field(scope, n, "text", v)
+        return problems
 
     # ---- pages ----
     def logged_in(self) -> bool:
@@ -376,13 +440,16 @@ def process(nb: Nbi, q: NbiQueue, item: dict):
 
     # 1) Register (bagong account). Kapag may account na: encoder ang magsa-sign in.
     if not nb.logged_in():
-        p.goto(SITE + "/", wait_until="domcontentloaded", timeout=90000)
+        p.goto(SITE + "/", wait_until="commit", timeout=90000)
         nb.settle(4)
-        problems = nb.fill_register(f)
-        warn = ("<div style='background:#FFF4CE;padding:6px;margin:6px 0;border-radius:6px'><b>Check:</b><br>"
-                + "<br>".join(esc(x) for x in problems) + "</div>") if problems else ""
-        a = nb.wait_action(
-            f"reg-{item['id']}", "NBI: Register",
+        refill = 0
+        while True:
+            problems = nb.fill_register(f)
+            nb.log("Register: " + ("; ".join(problems) if problems else "filled"))
+            warn = ("<div style='background:#FFF4CE;padding:6px;margin:6px 0;border-radius:6px'><b>Check:</b><br>"
+                    + "<br>".join(esc(x) for x in problems) + "</div>") if problems else ""
+            a = nb.wait_action(
+            f"reg-{item['id']}-{refill}", "NBI: Register",
             f"<b>{esc(name)}</b>{warn}<ol style='padding-left:18px;margin:6px 0'>"
             "<li>Type the <b>Password</b> and <b>Confirm Password</b>.</li>"
             "<li>Answer the <b>reCAPTCHA</b>, then press <b>SIGN UP</b>.</li>"
@@ -392,7 +459,10 @@ def process(nb: Nbi, q: NbiQueue, item: dict):
             "<li><b>Sign in</b> here with the email and password.</li></ol>"
             "If the email already has an NBI account, just <b>sign in</b>. The program continues by itself after sign in.<hr>"
             + summary_html(item),
-            [err_btn, stop_btn], done=nb.logged_in)
+            [err_btn, stop_btn], done=lambda: nb.logged_in() or (refill < 3 and nb.blank("first_name")))
+            if a != "done" or nb.logged_in():
+                break
+            refill += 1  # blangko ulit ang form (ni-reload o nag-render ulit ang site): punan ulit nang kusa
         if a == "error":
             q.result(item["id"], "ERROR", "; ".join(problems) or "Stopped by the encoder at Register")
             return
@@ -400,27 +470,34 @@ def process(nb: Nbi, q: NbiQueue, item: dict):
 
     # 2) Profile
     if "/profile" not in p.url:
-        p.goto(SITE + "/profile", wait_until="domcontentloaded", timeout=90000)
+        p.goto(SITE + "/profile", wait_until="commit", timeout=90000)
         nb.settle(3)
     if not nb.profile_done():
-        problems = nb.fill_profile(f)
-        nb.click("SAVE INFORMATION")
-        nb.settle(2)
-        warn = ("<div style='background:#FFF4CE;padding:6px;margin:6px 0;border-radius:6px'><b>Check:</b><br>"
-                + "<br>".join(esc(x) for x in problems) + "</div>") if problems else ""
-        a = nb.wait_action(
-            f"prof-{item['id']}", "NBI: Check the profile",
+        refill = 0
+        while True:
+            problems = nb.fill_profile(f)
+            nb.log("Profile: " + ("; ".join(problems) if problems else "filled"))
+            if not any("not found" in x for x in problems):
+                nb.click("SAVE INFORMATION")
+                nb.settle(2)
+            warn = ("<div style='background:#FFF4CE;padding:6px;margin:6px 0;border-radius:6px'><b>Check:</b><br>"
+                    + "<br>".join(esc(x) for x in problems) + "</div>") if problems else ""
+            a = nb.wait_action(
+            f"prof-{item['id']}-{refill}", "NBI: Check the profile",
             f"<b>{esc(name)}</b>{warn}Check the details in <b>PROFILE PREVIEW</b>. If correct, press <b>SUBMIT</b> "
             "(if there is no preview, press <b>SAVE INFORMATION</b>). The program continues by itself.<hr>"
             + summary_html(item),
             [{"id": "next", "label": "NEXT (profile submitted)", "color": "#1F3864"}, err_btn, stop_btn],
-            done=nb.profile_done)
+            done=lambda: nb.profile_done() or (refill < 3 and nb.blank("bplace")))
+            if a != "done" or nb.profile_done():
+                break
+            refill += 1
         if a == "error":
             q.result(item["id"], "ERROR", "; ".join(problems) or "Stopped by the encoder at Profile")
             return
 
     # 3) Appointment: NBI branch
-    p.goto(SITE + "/appointment", wait_until="domcontentloaded", timeout=90000)
+    p.goto(SITE + "/appointment", wait_until="commit", timeout=90000)
     nb.settle(4)
     if not nb.branch_chosen():
         try:
@@ -474,14 +551,28 @@ def process(nb: Nbi, q: NbiQueue, item: dict):
 # ---------------------------------------------------------------------------
 # Takbo
 # ---------------------------------------------------------------------------
-def launch(pw, here: Path):
-    """Naka-install na Google Chrome (pumapasa roon ang reCAPTCHA); Edge kapag walang Chrome."""
+# Mas mabilis na pag-load: hindi kinukuha ang Google Fonts, video at mga tracker (ang icon ng site ay hindi ginagalaw). Ang mga request na ito lang ang
+# hinaharang (hindi dumadaan sa program ang ibang request). Hindi ginagalaw ang larawan (QR ng GCash),
+# ang mga script ng site at ang Google reCAPTCHA.
+SLOW_URL = re.compile(r"\.(mp4|webm|mp3)(\?|$)|google-analytics\.com|googletagmanager\.com|"
+                      r"doubleclick\.net|connect\.facebook\.net|hotjar|clarity\.ms|fonts\.googleapis\.com|"
+                      r"fonts\.gstatic\.com|youtube\.com/embed", re.I)
+
+
+def launch(pw, here: Path, slot: int = 0):
+    """Naka-install na Google Chrome (pumapasa roon ang reCAPTCHA); Edge kapag walang Chrome.
+    Bawat sabay na window ay may sariling profile (nbi-profile, nbi-profile-2, ...)."""
+    folder = here / ("nbi-profile" if slot == 0 else f"nbi-profile-{slot + 1}")
     for channel in (["chrome"] if sys.platform == "darwin" else ["chrome", "msedge"]):
         try:
             ctx = pw.chromium.launch_persistent_context(
-                str(here / "nbi-profile"), channel=channel, headless=False, no_viewport=True,
+                str(folder), channel=channel, headless=False, no_viewport=True,
                 args=["--start-maximized"])
             ctx.on("page", lambda pg: pg.on("dialog", lambda d: None))
+            try:
+                ctx.route(SLOW_URL, lambda route: route.abort())
+            except Exception:
+                pass
             return ctx
         except Exception as e:
             print(f"Hindi mabuksan ang {channel}: {str(e).splitlines()[0]}")
@@ -509,10 +600,15 @@ def hold_single_instance(here: Path) -> bool:
     return True
 
 
-def run_loop(q: NbiQueue, here: Path, log, should_stop=lambda: False):
-    """Pila ng NBI: naghihintay; bubukas ang Chrome kapag may NPC + NBI para sa PC na ito.
-    Tumatakbo sa loob ng Smart Encoder (thread) o mag-isa (main). Hindi ito namamatay sa error."""
+def run_loop(q: NbiQueue, here: Path, log, should_stop=lambda: False, slot: int = 0, busy: set | None = None,
+             busy_lock=None):
+    """Pila ng NBI (isang window). Bubukas ang Chrome kapag may NPC + NBI para sa PC na ito, at nananatiling bukas
+    habang may kasunod (bagong tab bawat client: mas mabilis kaysa magbukas ulit ng Chrome). Ang `busy` ay ang mga
+    client na hawak ng ibang window ng PC na ito (sabay-sabay na encode). Hindi ito namamatay sa error."""
+    import threading
     from playwright.sync_api import sync_playwright
+    busy = busy if busy is not None else set()
+    busy_lock = busy_lock or threading.Lock()
     log_dir = here / "logs"
     log_dir.mkdir(exist_ok=True)
     with sync_playwright() as pw:
@@ -529,10 +625,21 @@ def run_loop(q: NbiQueue, here: Path, log, should_stop=lambda: False):
                     pass
             ctx = page = nb = None
 
+        def browser_alive() -> bool:
+            try:
+                return ctx is not None and bool(ctx.pages)  # isinara ng encoder ang Chrome: walang page
+            except Exception:
+                return False
+
         try:
             while not should_stop():
                 try:
-                    item = q.claim()
+                    with busy_lock:
+                        exclude = list(busy)
+                    item = q.claim(exclude)
+                    if item:
+                        with busy_lock:
+                            busy.add(item["id"])
                 except Exception as e:
                     log(f"Hindi makuha ang pila ng NBI sa ERP (susubukan ulit): {e}")
                     time.sleep(POLL_SECONDS * 3)
@@ -541,41 +648,52 @@ def run_loop(q: NbiQueue, here: Path, log, should_stop=lambda: False):
                     if ctx is not None and idle_since and time.time() - idle_since > IDLE_CLOSE_SECONDS:
                         close_browser()
                         log("Isinara ang NBI browser (wala nang nakapila).")
-                    if not waiting:
+                    if not waiting and slot == 0:
                         log(f"Naghihintay ng NPC + NBI para sa PC na ito ({q.runner_id})...")
-                        waiting = True
+                    waiting = True
                     time.sleep(POLL_SECONDS)
                     continue
                 waiting = False
                 idle_since = None
-                log(f"May NBI: {item.get('customerName', '')}. Binubuksan ang Google Chrome...")
-                # Bawat client: bagong browser (ang login ng NBI ay nasa tab lang, at iba-iba ang account)
-                close_browser()
-                ctx = launch(pw, here)
-                if ctx is None:
-                    q.result(item["id"], "ERROR", "Cannot open Google Chrome on this PC (install Google Chrome).")
-                    log("[X] Hindi mabuksan ang Google Chrome. I-install ito.")
-                    time.sleep(POLL_SECONDS * 3)
-                    continue
-                page = ctx.pages[0] if ctx.pages else ctx.new_page()
-                nb = Nbi(page, log)
                 try:
-                    process(nb, q, item)
-                except StopAll as e:
-                    why = ("The NBI browser was closed before it finished" if "Isinara" in str(e)
-                           else "Stopped by the encoder")
-                    _safe_result(q, item["id"], "ERROR", f"{why}; press Retry in the ERP.", log)
-                    log(f"{why}: {item.get('customerName', '')}")
-                    close_browser()
-                    continue
-                except Exception as e:
-                    msg = str(e).splitlines()[0][:300] if str(e) else e.__class__.__name__
-                    log(f"ERROR: {msg}")
+                    log(f"May NBI: {item.get('customerName', '')}.")
+                    if not browser_alive():
+                        close_browser()
+                        ctx = launch(pw, here, slot)
+                        if ctx is None:
+                            q.result(item["id"], "ERROR", "Cannot open Google Chrome on this PC (install Google Chrome).")
+                            log("[X] Hindi mabuksan ang Google Chrome. I-install ito.")
+                            time.sleep(POLL_SECONDS * 3)
+                            continue
+                        old = list(ctx.pages)
+                    else:
+                        old = list(ctx.pages)
+                    # Bagong tab bawat client (bagong login ng NBI; nasa tab lang ito), isara ang dati
+                    page = ctx.new_page()
+                    for pg in old:
+                        try:
+                            pg.close()
+                        except Exception:
+                            pass
+                    nb = Nbi(page, log)
                     try:
-                        page.screenshot(path=str(log_dir / f"nbi_error_{datetime.now():%H%M%S}.png"))
-                    except Exception:
-                        pass
-                    _safe_result(q, item["id"], "ERROR", msg, log)
+                        process(nb, q, item)
+                    except StopAll as e:
+                        why = ("The NBI window was closed before it finished" if "Isinara" in str(e)
+                               else "Stopped by the encoder")
+                        _safe_result(q, item["id"], "ERROR", f"{why}; press Retry in the ERP.", log)
+                        log(f"{why}: {item.get('customerName', '')}")
+                    except Exception as e:
+                        msg = str(e).splitlines()[0][:300] if str(e) else e.__class__.__name__
+                        log(f"ERROR: {msg}")
+                        try:
+                            page.screenshot(path=str(log_dir / f"nbi_error_{datetime.now():%H%M%S}.png"))
+                        except Exception:
+                            pass
+                        _safe_result(q, item["id"], "ERROR", msg, log)
+                finally:
+                    with busy_lock:
+                        busy.discard(item["id"])
                 idle_since = time.time()
         finally:
             close_browser()
@@ -608,17 +726,24 @@ def start_in_background(store_runner_id: str, cfg: dict, here: Path, log_print=p
 
     q = NbiQueue(cfg["erp_url"], cfg["runner_token"], store_runner_id, str(cfg.get("branch", "")).upper())
 
-    def worker():
+    windows = max(1, min(4, int(cfg.get("nbi_parallel") or cfg.get("max_parallel") or 2)))
+    busy: set = set()
+    busy_lock = threading.Lock()
+
+    def worker(slot: int):
+        if slot:
+            time.sleep(slot * 2)  # huwag sabay-sabay ang unang tanong sa ERP
         while True:  # kapag may hindi inaasahang error, magsisimula ulit pagkalipas ng ilang segundo
             try:
-                run_loop(q, here, log)
+                run_loop(q, here, log, slot=slot, busy=busy, busy_lock=busy_lock)
             except Exception as e:
                 log(f"Nag-restart ang NBI dahil sa error: {str(e).splitlines()[0][:200] if str(e) else e}")
             time.sleep(10)
 
-    t = threading.Thread(target=worker, daemon=True, name="nbi")
-    t.start()
-    return t
+    threads = [threading.Thread(target=worker, args=(i,), daemon=True, name=f"nbi-{i + 1}") for i in range(windows)]
+    for t in threads:
+        t.start()
+    return threads[0]
 
 
 def main():

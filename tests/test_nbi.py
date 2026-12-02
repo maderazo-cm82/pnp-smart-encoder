@@ -44,7 +44,7 @@ MODAL = """<div class="modal" id="{id}" style="display:block;border:1px solid #0
 HOME = """<!doctype html><html><body>
 """ + MODAL.format(id="m1", title="DATA PRIVACY CONTENT", body="<button onclick=\"this.parentNode.remove()\">I AGREE</button>") + """
 """ + MODAL.format(id="m2", title="ADVISORY", body="<button onclick=\"this.parentNode.remove()\">Close</button>") + """
-<form><select name="gender"><option value="">-</option><option>MALE</option><option>FEMALE</option></select>
+<div id="root"></div><template id="tpl"><form><select name="gender"><option value="">-</option><option>MALE</option><option>FEMALE</option></select>
 <select name="civil_status"><option>SINGLE</option><option>MARRIED</option><option>ANNULLED</option></select>
 <select name="birth_date_year"><option>1990</option><option>1991</option></select>
 <select name="birth_date_month"><option value="01">January</option><option value="03">March</option></select>
@@ -52,10 +52,13 @@ HOME = """<!doctype html><html><body>
 <input name="first_name"><input name="middle_name"><input name="last_name"><input name="mobile"><input name="email">
 <input type="password" id="password"><label><input type="checkbox" name="terms_of_service"
  onchange="document.body.insertAdjacentHTML('beforeend', '<div class=modal style=display:block><h4 class=modal-title>TERMS OF SERVICE</h4><button onclick=&quot;this.parentNode.remove()&quot;>AGREE</button></div>')"> Terms</label>
-<button type="button" id="signup">SIGN UP</button></form>
+<button type="button" id="signup">SIGN UP</button></form></template>
 <script>
+// mabagal na site: lalabas ang form pagkalipas ng 3s
+setTimeout(() => { document.getElementById('root').innerHTML = document.getElementById('tpl').innerHTML; }, 3000);
 // ginagaya ang encoder: password, reCAPTCHA, OTP, activation, sign in -> /profile/
 setInterval(() => {
+  if (!document.querySelector('[name=first_name]')) return;
   const f = n => document.querySelector('[name=' + n + ']').value;
   const ok = f('first_name') && document.querySelector('[name=terms_of_service]').checked
     && !document.querySelector('.modal');

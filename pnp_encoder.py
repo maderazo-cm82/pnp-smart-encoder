@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.2.4"
+VERSION = "2026.12.2.5"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -2299,7 +2299,7 @@ def apply_update(here: Path, data: dict) -> bool:
             rel = n[len(root):]
             if not n.startswith(root) or not rel or n.endswith("/"):
                 continue
-            if rel in KEEP_ON_UPDATE or rel.startswith(("logs/", "erp-profile/", "primeone-profile/", "nbi-profile/")) or ".." in rel.split("/"):
+            if rel in KEEP_ON_UPDATE or rel.startswith(("logs/", "erp-profile/", "primeone-profile/", "nbi-profile")) or ".." in rel.split("/"):
                 continue
             files[rel] = z.read(n)
     (here / "pnp_encoder.prev.py").write_bytes((here / "pnp_encoder.py").read_bytes())

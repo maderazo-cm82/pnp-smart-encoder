@@ -14,7 +14,7 @@ ITEMS = [None, {"id": "a", "customerName": "A"}, None, {"id": "b", "customerName
          {"id": "c", "customerName": "C"}, None]
 
 
-def claim(self):
+def claim(self, exclude=None):
     claims_by.append(self.runner_id)
     if not ITEMS:
         raise KeyboardInterrupt  # tapos na ang test
@@ -22,13 +22,17 @@ def claim(self):
 
 
 class FakePage:
+    def __init__(self, ctx): self.ctx = ctx
     def is_closed(self): return False
     def screenshot(self, **k): pass
+    def close(self): self.ctx.pages.remove(self)
 
 
 class FakeCtx:
-    def __init__(self): self.pages = [FakePage()]; events.append("open")
-    def close(self): events.append("close")
+    def __init__(self): self.pages = []; self.pages.append(FakePage(self)); events.append("open")
+    def new_page(self):
+        pg = FakePage(self); self.pages.append(pg); events.append("tab"); return pg
+    def close(self): events.append("close"); self.pages.clear()
 
 
 def fake_process(nb, q, item):
@@ -43,7 +47,7 @@ def fake_process(nb, q, item):
 here = Path(tempfile.mkdtemp())
 cfg = {"erp_url": "http://x", "runner_token": "t" * 30, "branch": "san_pablo"}
 logs = []
-with mock.patch.object(ne, "launch", lambda pw, h: FakeCtx()), \
+with mock.patch.object(ne, "launch", lambda pw, h, slot=0: FakeCtx()), \
      mock.patch.object(ne, "process", fake_process), \
      mock.patch.object(ne.NbiQueue, "claim", claim), \
      mock.patch.object(ne.NbiQueue, "result", lambda self, i, st, rem="": results.append((i, st))), \
@@ -57,7 +61,8 @@ with mock.patch.object(ne, "launch", lambda pw, h: FakeCtx()), \
 
 print(events, results, logs)
 assert set(claims_by) == {"HOST-ab12cd"}, "same PC ID as the PNP encoder"
-assert events[0] == "open" and events[1] == "process:a", "no browser until an NBI item arrives"
+assert events[:3] == ["open", "tab", "process:a"], "no browser until an NBI item arrives"
+assert events.count("open") == 2, "Chrome stays open between clients (new tab), reopened only after idle close"
 assert ("a", "PAID") in results
 assert ("b", "ERROR") in results, "error is sent to the ERP and the loop keeps going"
 assert ("c", "ERROR") in results, "STOP does not put it back in the queue (no endless loop)"
@@ -68,8 +73,9 @@ assert any("Naghihintay" in l and "HOST-ab12cd" in l for l in logs)
 calls = []
 
 
-def boom(q, h, log, should_stop=lambda: False):
-    calls.append(q.runner_id)
+def boom(q, h, log, should_stop=lambda: False, **kw):
+    if kw.get("slot", 0) == 0:
+        calls.append(q.runner_id)
     if len(calls) < 2:
         raise RuntimeError("playwright failed to start")
     time.sleep(3600)
@@ -85,4 +91,43 @@ with mock.patch.object(ne, "run_loop", boom):
             real_sleep(0.02)
 assert calls[:2] == ["HOST-ab12cd", "HOST-ab12cd"], calls
 assert t.daemon and t.is_alive(), "restarts after an unexpected error"
+
+# Sabay-sabay: dalawang window ng iisang PC ay magkaibang client ang kinukuha
+import threading
+ids = ["x1", "x2", None, None, None, None, None, None]
+taken, lock = [], threading.Lock()
+started = threading.Barrier(2, timeout=10)
+
+
+def claim2(self, exclude=None):
+    with lock:
+        if not ids:
+            raise KeyboardInterrupt
+        for i, x in enumerate(ids):
+            if x is None or x not in (exclude or []):
+                ids.pop(i)
+                return {"id": x, "customerName": x} if x else None
+        return None
+
+
+def proc2(nb, q, item):
+    taken.append(item["id"])
+    started.wait()  # parehong client ay sabay na ine-encode
+
+
+busy, bl = set(), threading.Lock()
+with mock.patch.object(ne, "launch", lambda pw, h, slot=0: FakeCtx()), \
+     mock.patch.object(ne, "process", proc2), mock.patch.object(ne.NbiQueue, "claim", claim2), \
+     mock.patch.object(ne.NbiQueue, "result", lambda *a, **k: None), mock.patch.object(ne, "POLL_SECONDS", 0):
+    qq = ne.NbiQueue("http://x", "t", "PC1")
+
+    def run(slot):
+        try:
+            ne.run_loop(qq, here, lambda m: None, slot=slot, busy=busy, busy_lock=bl)
+        except KeyboardInterrupt:
+            pass
+    ts = [threading.Thread(target=run, args=(i,)) for i in range(2)]
+    [t.start() for t in ts]
+    [t.join(20) for t in ts]
+assert sorted(taken) == ["x1", "x2"], taken
 print("PASS test_nbi_thread")

@@ -314,3 +314,9 @@ Mayroon na sa ERP (galing PNP): pangalan, qualifier, gender, civil status, birth
 - Kapag may account na ang email: encoder ang magsa-Sign In; tuloy ang program.
 - Religion na wala sa NBI → `OTHER` (ipinapakita sa panel). Branch na hindi makita → encoder ang pipili.
 - Test: `tests/test_nbi.py` (pekeng NBI site; walang totoong NBI).
+
+### 2026.12.2.5
+- **Kusang pagpuno kahit mabagal ang site:** hinihintay ang form (hanggang 60s) bago punan, sinusuri kung napunan, at pinupunan ulit nang kusa kapag naging blangko (walang dagdag na button). Sa unang totoong subok, nauna ang program sa form kaya walang napunan.
+- **Kasabay ng PNP:** kinukuha ang NBI pagka-Encode (hindi na hinihintay ang DONE ng PNP), sa hiwalay na Chrome window.
+- **Sabay-sabay na NBI:** hanggang `nbi_parallel` (default = `max_parallel`, max 4) na window, bawat isa may sariling profile (`nbi-profile`, `nbi-profile-2`, ...).
+- **Mas mabilis:** hindi na isinasara ang Chrome bawat client (bagong tab na lang), `wait_until="commit"`, at hindi kinukuha ang Google Fonts, video at mga tracker.
