@@ -196,6 +196,76 @@ Sa Encode, pagpili ng **NPC** o **NPC + NBI**. Kapag NPC + NBI, dagdag na tanong
 - Email: office email (pareho sa PNP).
 - Status: button na **PAID** (walang Reference #).
 
+### Mga patakaran sa pag-encode sa NBI (Christian, 2026-12-02)
+**Paglilinis ng text** (Address, Birth Place, Father/Mother/Spouse Birth Place):
+1. `Ñ`/`ñ` → `N`.
+2. `-` → space.
+3. Alisin ang comma at lahat ng special character (letra, numero at space lang ang matitira).
+4. Pagsamahin ang sunod-sunod na space; UPPERCASE.
+
+| Field sa NBI | Galing sa ERP (PNP) | Halimbawa ng anyo |
+|---|---|---|
+| Address (`address`) | `houseNo` + `barangay` + `city` + `province`, sa ganitong ayos | `12 RIZAL ST BARANGAY IV A POB SAN PABLO CITY LAGUNA` (mula sa `Barangay IV-A (Pob.)`) |
+| Birth Place (`bplace`) | `birthPlace` (PNP: "CITY/MUN, PROVINCE") → **City/Municipality Province** | `SAN PABLO CITY LAGUNA` |
+| Spouse Name (`spouse_name`) | **buong pangalan**: First Middle Surname (kung MARRIED lang) | `JUANA REYES CRUZ` |
+| Spouse Birth Place (`spouse_bplace`) | **bagong input sa ERP** (kung MARRIED) | City/Municipality Province |
+| Father Name (`father_name`) | **buong pangalan**: First Middle Surname (+ qualifier) | `JUAN SANTOS CRUZ SR` |
+| Father Birth Place (`father_bplace`) | **bagong input sa ERP** (required; `NA` kung wala) | City/Municipality Province |
+| Mother Name (`mother_name`) | **buong pangalan**: First Middle Surname | |
+| Mother Birth Place (`mother_bplace`) | **bagong input sa ERP** (required; `NA` kung wala) | City/Municipality Province |
+
+- Sa pangalan, walang comma sa pagitan (ganito ang nakita sa naka-save na profile: `FIRST MIDDLE SURNAME`). Ang nakasulat sa requirement na "FIRST NAME, MIDDLE NAME, SURNAME" ay ang **ayos**, hindi comma. ⚠ Kumpirmahin.
+- Sa requirement #3, "FATHER BIRTH PLACE" ang nakasulat sa Mother. Itinuring na **Mother Birth Place**.
+
+**NBI branch ayon sa POS:**
+- **San Pablo POS** → `SAN PABLO LAGUNA` (automatic).
+- **Cabuyao POS** → pipili ang encoder sa ERP: **Victory Mall (Sta. Rosa Laguna)**, **`LIANAS CALAMBA`**, o **Sta. Rosa District Office**. (Eksaktong pangalan sa NBI ng Victory Mall at Sta. Rosa District Office: hanapin pa gamit ang `branch rosa` / `branch victory`.) Pinapalitan nito ang dating "Iba pa (wala sa 3)".
+
+### Paghahambing ng dropdown: NPC (pnpclearance.ph) → NBI
+| Field | NPC (ERP) | NBI value | Tala |
+|---|---|---|---|
+| Gender | Male / Female | `MALE` / `FEMALE` | tugma |
+| Qualifier | JR, JR II, SR, I…VIII, JR VII | (walang field) | **idikit sa First Name**: `JUAN JR` (site: "Ex. DAVID JR, JOHN III") |
+| Civil Status | Single | `SINGLE` | |
+| | Married | `MARRIED` | |
+| | Legally Seperated | `SEPARATED` | |
+| | Widow | `WIDOW` (babae) / `WIDOWER` (lalaki) | ⚠ kumpirmahin |
+| | Annulled | `ANULLED` (value; text ANNULLED) | |
+| | (wala) | `DIVORCED`, `SINGLE PARENT` | wala sa NPC |
+| Nationality / Citizenship | FILIPINO (210) | `FILIPINO` (~140) | parehong text para sa FILIPINO |
+| Complexion | Light | `WHITE`? | ⚠ magkaiba ang listahan; kumpirmahin |
+| | Fair | `FAIR` | default |
+| | Medium | `BROWN`? | ⚠ |
+| | Olive | `BROWN`? | ⚠ |
+| | Brown | `BROWN` | |
+| | (wala) | `DARK`, `YELLOW`, `RED` | |
+| Educational Attainment | None, Elem Undergrad | (wala) → `ELEMENTARY GRADUATE`? | ⚠ walang "level" sa elementary |
+| | Elem Grad | `ELEMENTARY GRADUATE` | |
+| | JHS Undergrad, JHS Grad, SHS Undergrad | `HIGH SCHOOL LEVEL` | ⚠ JHS Grad: LEVEL o GRADUATE? |
+| | SHS Grad (default) | `HIGH SCHOOL GRADUATE` | |
+| | College Undergrad | `COLLEGE LEVEL` | |
+| | College Grad | `COLLEGE GRADUATE` | |
+| | Master Undergrad | `POST BACCALAUREATE`? | ⚠ |
+| | Master | `MASTERAL` | |
+| | Doctorate Undergrad | `MASTERAL`? | ⚠ |
+| | Doctorate | `DOCTORAL` | |
+| | Vocational | `VOCATIONAL` | |
+| Religion | 35 (Roman Catholic default) | 28 (`ROMAN CATHOLIC`…) | itugma ayon sa pangalan; kapag wala sa NBI → `OTHER`. Kailangan ang buong listahan ng NPC (wala sa repo) para sa eksaktong talaan |
+| Occupation | dropdown (100), default "Others" | **text** | ilagay ang text ng NPC; ⚠ "Others" → ano ang ita-type? (hal. `NONE`/`JOBLESS`) |
+| Blood Type, PWD, Purpose, Police Station | mayroon | (wala) | hindi kailangan sa NBI |
+| Purpose | General / LTOPF / SOSIA | `MULTI-PURPOSE CLEARANCE` (default) | walang pinili sa trial |
+
+### Mga bagong input sa ERP para sa NBI (kapag **NPC + NBI**)
+Mayroon na sa ERP (galing PNP): pangalan, qualifier, gender, civil status, birth date, nationality, birth place, address, mobile, height, weight, complexion, religion, education, occupation, at **father/mother/spouse given/middle/surname**.
+**Kailangang idagdag:**
+1. Pagpili sa Encode: **NPC** o **NPC + NBI**.
+2. **Father Birth Place** ✱ (City/Municipality Province; `NA` kung wala). Puwedeng gamitin ang parehong dropdown ng Birth Place sa NPC.
+3. **Mother Birth Place** ✱ (pareho).
+4. **Spouse Birth Place** (kapag MARRIED).
+5. **NBI Branch**: San Pablo = automatic; Cabuyao = dropdown na may 3 option (walang default).
+6. Gawing **required** kapag NPC + NBI: Father at Mother name (o `NA`), Occupation, at Spouse name kapag MARRIED (opsyonal ang mga ito sa NPC).
+7. Status: button na **PAID** (walang Reference #).
+
 ### Tool: `tools/nbi_trial.py`
 - `python tools/nbi_trial.py --out <folder sa labas ng repo> [--start /profile] [--allow-payment-option]`
 - Mga command (terminal o `<out>/cmd.txt`): `reg`, `snap <label>`, `branch <hanap>`, `click <text>`, `find`, `go <path>`, `url`, `quit`.
