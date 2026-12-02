@@ -29,6 +29,8 @@ SITE = "https://clearance.nbi.gov.ph"
 POLL_SECONDS = 6
 IDLE_CLOSE_SECONDS = 120
 LOCK_NAME = "nbi.lock"
+WEBMAIL = "https://webmail.hostinger.com/"
+ACTIVATION_RE = re.compile(r"ACTIVATION LINK|ACCOUNT ACTIVATION", re.I)
 
 
 class StopAll(Exception):
@@ -406,6 +408,118 @@ class Nbi:
     def logged_in(self) -> bool:
         return any(x in self.page.url for x in ("/profile", "/appointment", "/transactions"))
 
+    webmail_opened = False
+    activated = False
+    mail_password = ""  # password ng office (pareho sa PNP); hindi ini-log
+    _webmail = None
+    _mail_step = ""
+    _mail_last = 0.0
+
+    def watch_activation(self, email: str):
+        """Pagka-OTP: binubuksan ang webmail (Hostinger), nagla-login gamit ang email ng client (mula sa ERP) at ang
+        password ng office, binubuksan ang "Membership Confirmation" at pinipindot ang Activate Account.
+        Kapag nakita ang /email-verification?success=1: isinasara ang tab na iyon, ibinabalik sa NBI tab, at
+        inilalagay ang email sa Sign In. Kapag may hindi magawa, ang encoder ang gagawa sa webmail tab."""
+        p = self.page
+        ctx = p.context
+        if not self.webmail_opened and ACTIVATION_RE.search(self.text() or ""):
+            self.webmail_opened = True
+            try:
+                try:  # logout sa mailbox ng naunang client
+                    ctx.clear_cookies(domain=re.compile(r"hostinger"))
+                except Exception:
+                    pass
+                self._webmail = ctx.new_page()
+                self._webmail.goto(WEBMAIL, wait_until="commit", timeout=60000)
+                self._mail_step = "login"
+                self.log("Binuksan ang webmail para sa activation link.")
+            except Exception as e:
+                self.log(f"Hindi mabuksan ang webmail: {str(e).splitlines()[0][:120]}")
+        if self._webmail is not None and not self.activated and time.time() - self._mail_last > 1.5:
+            self._mail_last = time.time()
+            try:
+                self._webmail_step(email)
+            except Exception as e:
+                if self._mail_step != "error-logged":
+                    self.log(f"Webmail: {str(e).splitlines()[0][:120]} (ang encoder na ang bahala sa webmail tab)")
+                    self._mail_step = "error-logged"
+        if not self.activated:
+            for pg in list(ctx.pages):
+                if pg is p:
+                    continue
+                try:
+                    u = pg.url
+                except Exception:
+                    continue
+                if "email-verification" in u and "success=1" in u:
+                    self.activated = True
+                    self.log("Na-activate ang NBI account.")
+                    for t in (pg, self._webmail):
+                        try:
+                            t and t.close()
+                        except Exception:
+                            pass
+                    self._webmail = None
+                    try:
+                        p.bring_to_front()
+                        sign = p.locator("input[name=email]").first  # una ay ang Sign In (ikalawa ang Register)
+                        if sign.count() and not sign.input_value():
+                            sign.fill(email)
+                        p.locator("input[name=password]").first.focus()
+                    except Exception:
+                        pass
+                    break
+
+    def _frames(self, page):
+        return [page.main_frame] + [f for f in page.frames if f is not page.main_frame]
+
+    def _webmail_step(self, email: str):
+        wm = self._webmail
+        if wm is None or wm.is_closed():
+            return
+        # 1) Login (email ng client + password ng office)
+        pw = wm.locator("input[type=password]:visible")
+        if pw.count() and self.mail_password:
+            user = wm.locator("input[type=email]:visible, input[name*=user i]:visible, input[name*=email i]:visible, "
+                              "input[name*=login i]:visible").first
+            if user.count():
+                user.fill(email)
+            pw.first.fill(self.mail_password)
+            btn = wm.locator("button[type=submit]:visible, input[type=submit]:visible").or_(
+                wm.get_by_role("button", name=re.compile(r"^(log ?in|sign ?in|continue)$", re.I))).first
+            if btn.count():
+                btn.click()
+            else:
+                pw.first.press("Enter")
+            self._mail_step = "inbox"
+            return
+        # 2) Activate Account (kapag bukas na ang email); binubuksan ang link sa bagong tab
+        for fr in self._frames(wm):
+            try:
+                a = fr.locator("a:has-text('Activate Account')")
+                if a.count():
+                    href = a.first.get_attribute("href") or ""
+                    if href and not href.lower().startswith(("javascript:", "#")):
+                        from urllib.parse import urljoin
+                        wm.context.new_page().goto(urljoin(fr.url, href), wait_until="commit", timeout=60000)
+                    else:
+                        a.first.click()
+                    self._mail_step = "activating"
+                    self.log("Pinindot ang Activate Account sa webmail.")
+                    return
+            except Exception:
+                continue
+        # 3) Buksan ang email galing sa NBI (pinakabago)
+        if self._mail_step in ("inbox", "login"):
+            for fr in self._frames(wm):
+                try:
+                    m = fr.get_by_text(re.compile(r"Membership Confirmation", re.I))
+                    if m.count():
+                        m.first.click()
+                        return
+                except Exception:
+                    continue
+
     def profile_done(self) -> bool:
         t = self.text().upper()
         return "APPLICATION TYPE" in t and self.page.locator("input[name=bplace]:visible").count() == 0
@@ -440,8 +554,9 @@ def process(nb: Nbi, q: NbiQueue, item: dict):
 
     # 1) Register (bagong account). Kapag may account na: encoder ang magsa-sign in.
     if not nb.logged_in():
-        p.goto(SITE + "/", wait_until="commit", timeout=90000)
-        nb.settle(4)
+        if not (p.url.startswith(SITE) and p.locator("input[name=first_name]").count()):
+            p.goto(SITE + "/", wait_until="commit", timeout=90000)
+        nb.settle(1)
         refill = 0
         while True:
             problems = nb.fill_register(f)
@@ -454,12 +569,14 @@ def process(nb: Nbi, q: NbiQueue, item: dict):
             "<li>Type the <b>Password</b> and <b>Confirm Password</b>.</li>"
             "<li>Answer the <b>reCAPTCHA</b>, then press <b>SIGN UP</b>.</li>"
             "<li>Type the <b>OTP</b> from the customer's SMS, then <b>SUBMIT</b>.</li>"
-            "<li>Open the activation email (<b>support@nbi-clearance.com</b>, in all.mail@primadz.com) and click "
-            "<b>Activate Account</b> right away (it expires in about 10 minutes).</li>"
-            "<li><b>Sign in</b> here with the email and password.</li></ol>"
+            "<li>The <b>webmail</b> opens in a new tab: open the email from <b>support@nbi-clearance.com</b> "
+            f"to <b>{esc(f.get('email', ''))}</b> and click <b>Activate Account</b> (it expires in about 10 minutes).</li>"
+            "<li>The program returns you here with the email filled in: type the <b>password</b> and <b>SIGN IN</b>.</li></ol>"
             "If the email already has an NBI account, just <b>sign in</b>. The program continues by itself after sign in.<hr>"
             + summary_html(item),
-            [err_btn, stop_btn], done=lambda: nb.logged_in() or (refill < 3 and nb.blank("first_name")))
+            [err_btn, stop_btn],
+            done=lambda: nb.watch_activation(f.get("email", "")) or nb.logged_in()
+            or (refill < 3 and not nb.webmail_opened and nb.blank("first_name")))
             if a != "done" or nb.logged_in():
                 break
             refill += 1  # blangko ulit ang form (ni-reload o nag-render ulit ang site): punan ulit nang kusa
@@ -601,7 +718,7 @@ def hold_single_instance(here: Path) -> bool:
 
 
 def run_loop(q: NbiQueue, here: Path, log, should_stop=lambda: False, slot: int = 0, busy: set | None = None,
-             busy_lock=None):
+             busy_lock=None, prewarm: bool = False, mail_password: str = ""):
     """Pila ng NBI (isang window). Bubukas ang Chrome kapag may NPC + NBI para sa PC na ito, at nananatiling bukas
     habang may kasunod (bagong tab bawat client: mas mabilis kaysa magbukas ulit ng Chrome). Ang `busy` ay ang mga
     client na hawak ng ibang window ng PC na ito (sabay-sabay na encode). Hindi ito namamatay sa error."""
@@ -613,11 +730,13 @@ def run_loop(q: NbiQueue, here: Path, log, should_stop=lambda: False, slot: int 
     log_dir.mkdir(exist_ok=True)
     with sync_playwright() as pw:
         ctx = page = nb = None
+        ready = None  # naka-load na NBI page para sa susunod na client (mas mabilis)
         idle_since = None
         waiting = False
 
         def close_browser():
-            nonlocal ctx, page, nb
+            nonlocal ctx, page, nb, ready
+            ready = None
             if ctx is not None:
                 try:
                     ctx.close()
@@ -630,6 +749,22 @@ def run_loop(q: NbiQueue, here: Path, log, should_stop=lambda: False, slot: int 
                 return ctx is not None and bool(ctx.pages)  # isinara ng encoder ang Chrome: walang page
             except Exception:
                 return False
+
+        def make_ready():
+            """Binubuksan at nilo-load na ang NBI (at isinasara ang mga popup) bago pa dumating ang client."""
+            nonlocal ready
+            try:
+                blank = [pg for pg in ctx.pages if pg.url in ("about:blank", "")]
+                ready = blank[0] if blank else ctx.new_page()
+                ready.goto(SITE + "/", wait_until="commit", timeout=90000)
+            except Exception as e:
+                log(f"Hindi ma-preload ang NBI: {str(e).splitlines()[0][:120]}")
+
+        if prewarm:
+            ctx = launch(pw, here, slot)
+            if ctx is not None:
+                make_ready()
+                log("Nakahanda na ang Google Chrome sa NBI (mas mabilis pagdating ng client).")
 
         try:
             while not should_stop():
@@ -645,7 +780,13 @@ def run_loop(q: NbiQueue, here: Path, log, should_stop=lambda: False, slot: int 
                     time.sleep(POLL_SECONDS * 3)
                     continue
                 if not item:
-                    if ctx is not None and idle_since and time.time() - idle_since > IDLE_CLOSE_SECONDS:
+                    if ready is not None:
+                        try:
+                            if not ready.is_closed():
+                                Nbi(ready, log).auto_modals()  # isinasara na ang mga popup habang naghihintay
+                        except Exception:
+                            pass
+                    if not prewarm and ctx is not None and idle_since and time.time() - idle_since > IDLE_CLOSE_SECONDS:
                         close_browser()
                         log("Isinara ang NBI browser (wala nang nakapila).")
                     if not waiting and slot == 0:
@@ -668,14 +809,21 @@ def run_loop(q: NbiQueue, here: Path, log, should_stop=lambda: False, slot: int 
                         old = list(ctx.pages)
                     else:
                         old = list(ctx.pages)
-                    # Bagong tab bawat client (bagong login ng NBI; nasa tab lang ito), isara ang dati
-                    page = ctx.new_page()
+                    # Bagong tab bawat client (bagong login ng NBI; nasa tab lang ito), isara ang dati.
+                    # Kapag may nakahandang naka-load na NBI page, iyon ang gagamitin.
+                    if ready is not None and not ready.is_closed():
+                        page = ready
+                        old = [pg for pg in old if pg is not ready]
+                    else:
+                        page = ctx.new_page()
+                    ready = None
                     for pg in old:
                         try:
                             pg.close()
                         except Exception:
                             pass
                     nb = Nbi(page, log)
+                    nb.mail_password = mail_password
                     try:
                         process(nb, q, item)
                     except StopAll as e:
@@ -695,6 +843,8 @@ def run_loop(q: NbiQueue, here: Path, log, should_stop=lambda: False, slot: int 
                     with busy_lock:
                         busy.discard(item["id"])
                 idle_since = time.time()
+                if prewarm and ctx is not None and ctx.pages:
+                    make_ready()
         finally:
             close_browser()
 
@@ -727,6 +877,8 @@ def start_in_background(store_runner_id: str, cfg: dict, here: Path, log_print=p
     q = NbiQueue(cfg["erp_url"], cfg["runner_token"], store_runner_id, str(cfg.get("branch", "")).upper())
 
     windows = max(1, min(4, int(cfg.get("nbi_parallel") or cfg.get("max_parallel") or 2)))
+    # Webmail ng client (Hostinger): pareho ang password sa PNP (desisyon ni Christian 2026-12-02)
+    mail_password = str(cfg.get("webmail_password") or cfg.get("pnp_password") or "")
     busy: set = set()
     busy_lock = threading.Lock()
 
@@ -735,7 +887,8 @@ def start_in_background(store_runner_id: str, cfg: dict, here: Path, log_print=p
             time.sleep(slot * 2)  # huwag sabay-sabay ang unang tanong sa ERP
         while True:  # kapag may hindi inaasahang error, magsisimula ulit pagkalipas ng ilang segundo
             try:
-                run_loop(q, here, log, slot=slot, busy=busy, busy_lock=busy_lock)
+                run_loop(q, here, log, slot=slot, busy=busy, busy_lock=busy_lock,
+                         prewarm=slot == 0 and bool(cfg.get("nbi_prewarm", True)), mail_password=mail_password)
             except Exception as e:
                 log(f"Nag-restart ang NBI dahil sa error: {str(e).splitlines()[0][:200] if str(e) else e}")
             time.sleep(10)
@@ -770,7 +923,8 @@ def main():
             fh.write(line + "\n")
 
     try:
-        run_loop(q, here, log)
+        from pnp_encoder import OFFICE_PNP_PASSWORD
+        run_loop(q, here, log, mail_password=str(cfg.get("webmail_password") or cfg.get("pnp_password") or OFFICE_PNP_PASSWORD))
     except KeyboardInterrupt:
         print("Itinigil.")
     finally:

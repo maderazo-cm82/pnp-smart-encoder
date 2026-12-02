@@ -320,3 +320,8 @@ Mayroon na sa ERP (galing PNP): pangalan, qualifier, gender, civil status, birth
 - **Kasabay ng PNP:** kinukuha ang NBI pagka-Encode (hindi na hinihintay ang DONE ng PNP), sa hiwalay na Chrome window.
 - **Sabay-sabay na NBI:** hanggang `nbi_parallel` (default = `max_parallel`, max 4) na window, bawat isa may sariling profile (`nbi-profile`, `nbi-profile-2`, ...).
 - **Mas mabilis:** hindi na isinasara ang Chrome bawat client (bagong tab na lang), `wait_until="commit"`, at hindi kinukuha ang Google Fonts, video at mga tracker.
+
+### 2026.12.2.6
+- **Webmail (activation):** pagkalabas ng "activation link", binubuksan ang `webmail.hostinger.com`, nagla-login gamit ang **email ng client mula sa ERP** at ang **password ng office (pareho sa PNP; desisyon ni Christian 2026-12-02)**, binubuksan ang "Membership Confirmation" at pinipindot ang **Activate Account**. Pagka-activate: balik sa NBI tab na may email na sa Sign In (password ng NBI account: encoder). Kapag may hindi magawa sa webmail, ang encoder ang gagawa sa tab na iyon.
+- Bago bawat webmail login: nililinis ang cookie ng Hostinger (logout sa mailbox ng naunang client).
+- **Bilis:** bukas na ang Google Chrome at naka-load na ang NBI page pagbukas ng Smart Encoder (`"nbi_prewarm": false` para patayin); bagong naka-load na tab pagkatapos ng bawat client.
