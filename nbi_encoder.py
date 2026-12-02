@@ -111,6 +111,8 @@ def register_plan(form: dict) -> list[tuple[str, str, str]]:
         ("first_name", "text", form.get("firstName") or ""),
         ("middle_name", "text", form.get("middleName") or ""),
         ("last_name", "text", form.get("lastName") or ""),
+        # Babaeng may asawa / dating may asawa: lumalabas pagkapili ng Gender + Civil Status
+        ("husband_last_name", "text", form.get("husbandLastName") or ""),
         ("mobile", "text", form.get("mobile") or ""),
         ("email", "text", form.get("email") or ""),
     ]
@@ -311,7 +313,18 @@ class Nbi:
     def fill_register(self, form: dict) -> list[str]:
         p = self.page
         scope = p.locator("form").filter(has=p.locator("input[name=first_name]")).first
-        problems = [x for x in (self.set_field(scope, n, k, v) for n, k, v in register_plan(form) if v) if x]
+        problems = []
+        for n, k, v in register_plan(form):
+            if not v:
+                continue
+            if k == "text" and n == "first_name":
+                p.wait_for_timeout(600)  # hintayin ang field na lumalabas ayon sa Gender/Civil Status
+            if n == "husband_last_name" and scope.locator("input[name=husband_last_name]").count() == 0:
+                problems.append("Husband's Surname: walang field (suriin ang Gender at Civil Status)")
+                continue
+            x = self.set_field(scope, n, k, v)
+            if x:
+                problems.append(x)
         try:
             cb = scope.locator("input[name=terms_of_service]")
             if cb.count() and not cb.first.is_checked():

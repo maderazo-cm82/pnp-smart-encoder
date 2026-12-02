@@ -24,6 +24,8 @@ assert ne.find_reference("Payment\nReference Number\nAB12CD34EF\nTotal") == "AB1
 assert ne.find_reference("no ref here") is None
 plan = dict((n, v) for n, k, v in ne.profile_plan({"middleName": "", "spouseName": "", "fatherName": "NA"}))
 assert plan["mname"] == "NA" and "spouse_name" not in plan and plan["father_name"] == "NA"
+reg = dict((n, v) for n, k, v in ne.register_plan({"lastName": "REYES", "husbandLastName": "SANTOS", "birthDate": "1990-01-02"}))
+assert reg["last_name"] == "REYES" and reg["husband_last_name"] == "SANTOS"
 
 FORM = {
     "firstName": "JUAN JR", "middleName": "SANTOS", "lastName": "DELA CRUZ", "gender": "MALE",
