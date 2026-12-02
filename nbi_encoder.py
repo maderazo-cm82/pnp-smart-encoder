@@ -146,7 +146,8 @@ def summary_html(item: dict) -> str:
 
 
 class NbiQueue:
-    def __init__(self, base: str, token: str, runner_id: str, branch: str = ""):
+    def __init__(self, base: str, token: str, runner_id: str, branch: str = "", machine_id: str = ""):
+        self.machine_id = machine_id
         self.base = base.rstrip("/")
         self.token = token
         self.runner_id = runner_id
@@ -154,7 +155,8 @@ class NbiQueue:
 
     def claim(self, exclude: list | None = None) -> dict | None:
         r = http_json("POST", f"{self.base}/api/pnp-runner/nbi/claim", self.token,
-                      {"runnerId": self.runner_id, "branch": self.branch, "excludeIds": list(exclude or [])})
+                      {"runnerId": self.runner_id, "machineId": self.machine_id, "branch": self.branch,
+                       "excludeIds": list(exclude or [])})
         return r.get("item")
 
     def result(self, item_id: str, stage: str, remarks: str = ""):
@@ -900,7 +902,7 @@ def _safe_result(q: NbiQueue, item_id: str, stage: str, remarks: str, log):
         log(f"Hindi maipadala sa ERP ang NBI {stage}: {e}")
 
 
-def start_in_background(store_runner_id: str, cfg: dict, here: Path, log_print=print):
+def start_in_background(store_runner_id: str, cfg: dict, here: Path, log_print=print, machine_id: str = ""):
     """Pinapatakbo ang NBI sa loob ng Smart Encoder (hindi hiwalay na window na puwedeng maisara)."""
     import threading
     log_file = here / "logs" / f"nbi_{datetime.now():%Y%m%d}.log"
@@ -918,7 +920,7 @@ def start_in_background(store_runner_id: str, cfg: dict, here: Path, log_print=p
         except OSError:
             pass
 
-    q = NbiQueue(cfg["erp_url"], cfg["runner_token"], store_runner_id, str(cfg.get("branch", "")).upper())
+    q = NbiQueue(cfg["erp_url"], cfg["runner_token"], store_runner_id, str(cfg.get("branch", "")).upper(), machine_id)
 
     windows = max(1, min(4, int(cfg.get("nbi_parallel") or cfg.get("max_parallel") or 2)))
     # Webmail ng client (Hostinger): pareho ang password sa PNP (desisyon ni Christian 2026-12-02)

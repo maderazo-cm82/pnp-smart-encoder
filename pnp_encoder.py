@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.2.15"
+VERSION = "2026.12.2.16"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -448,9 +448,14 @@ class ErpStore:
         if self.claim_supported is not False:
             try:
                 data = http_json("POST", f"{self.base}/api/pnp-runner/claim", self.token, {
-                    "runnerId": self.runner_id, "erpUser": self.erp_user, "branch": self.branch, "days": 14,
+                    "runnerId": self.runner_id, "machineId": self.machine_id, "erpUser": self.erp_user,
+                    "branch": self.branch, "days": 14,
                     "includeErrors": bool(self.include_errors), "excludeIds": list(exclude or [])})
                 self.claim_supported = True
+                if data.get("conflict") and not getattr(self, "_claim_conflict_said", False):
+                    self._claim_conflict_said = True
+                    print(f"[!] Hindi makakuha ng Encode: may IBANG computer na online na gumagamit ng PC ID na "
+                          f"{self.runner_id}. Isara at buksan ulit ang Smart Encoder dito para lumipat sa sariling PC ID.")
                 item = data.get("item")
                 if not item:
                     return []
@@ -499,9 +504,13 @@ class ErpStore:
                                  f"&branch={quote(self.branch or '')}", self.token)
         except Exception as e:
             return f"(hindi ma-check ang ERP: {str(e)[:120]})"
+        rec = r.get("record") or {}
+        other = rec.get("machine_id") and self.machine_id and rec.get("machine_id") != self.machine_id
+        if other:
+            return (f"[!] May IBANG computer na gumagamit ng PC ID na {self.runner_id}. Isara at buksan ulit ang "
+                    "Smart Encoder dito para lumipat sa sariling PC ID, o palitan ang \"runner_id\" sa config.json.")
         if r.get("onlineInBranch"):
             return f"OK: nakikita ng ERP na online ang PC na ito ({self.runner_id}) sa POS ng {self.branch or 'lahat ng branch'}."
-        rec = r.get("record") or {}
         return ("[!] HINDI nakikitang online ng ERP ang PC na ito. "
                 f"PC ID={self.runner_id} branch={self.branch or '-'} | talaan sa ERP: branch={rec.get('branch')} "
                 f"last_seen={rec.get('last_seen')} db_now={rec.get('db_now')} db_utc={rec.get('db_utc')} "
@@ -2291,6 +2300,12 @@ def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc,
                 waiting_msg = True
             refresh_erp_user(store)
             store.heartbeat(getattr(store, "erp_user", "") or name, busy=busy > 0)
+            if hasattr(store, "check_online") and time.time() - getattr(store, "_last_check", 0) > 60:
+                store._last_check = time.time()
+                msg = store.check_online()
+                if msg.startswith("OK") != getattr(store, "_last_ok", True) or not msg.startswith("OK") and msg != getattr(store, "_last_msg", ""):
+                    print("ERP: " + msg)
+                store._last_ok, store._last_msg = msg.startswith("OK"), msg
             for _ in range(max(1, watch or 3) * 5):
                 if STOP_EVENT.is_set():
                     break
@@ -2843,7 +2858,7 @@ def main():
         if cfg.get("run_nbi", True):
             try:
                 import nbi_encoder
-                nbi_encoder.start_in_background(store.runner_id, cfg, here)
+                nbi_encoder.start_in_background(store.runner_id, cfg, here, machine_id=store.machine_id)
                 print(f"NBI: handa na (PC {store.runner_id}); bubukas ang Google Chrome kapag may Encode na NPC + NBI.")
             except Exception as e:
                 print(f"[!] Hindi masimulan ang NBI: {e}")
