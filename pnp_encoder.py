@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.2.12"
+VERSION = "2026.12.2.13"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -466,19 +466,30 @@ class ErpStore:
 
     erp_user = ""
 
-    def heartbeat(self, encoder: str = "", busy: bool = False):
-        """Ipinapaalam sa ERP na online ang PC na ito (para mapili sa POS)."""
+    machine_id = ""
+    conflict = False
+
+    def heartbeat(self, encoder: str = "", busy: bool = False) -> bool:
+        """Ipinapaalam sa ERP na online ang PC na ito (para mapili sa POS).
+        Ibinabalik ang True kapag may IBANG computer na online na gumagamit ng parehong PC ID."""
         if getattr(self, "_hb_off", False):
-            return
+            return False
         try:
-            http_json("POST", f"{self.base}/api/pnp-runner/heartbeat", self.token, {
+            r = http_json("POST", f"{self.base}/api/pnp-runner/heartbeat", self.token, {
                 "runnerId": self.runner_id, "branch": self.branch, "encoder": encoder,
-                "erpUser": self.erp_user, "busy": busy, "version": VERSION})
+                "erpUser": self.erp_user, "busy": busy, "version": VERSION, "machineId": self.machine_id})
+            c = bool((r or {}).get("conflict"))
+            if c and not self.conflict:
+                print(f"[!] May IBANG computer na online na may parehong PC ID ({self.runner_id}). "
+                      "Isara at buksan ulit ang Smart Encoder dito para lumipat sa sariling PC ID.")
+            self.conflict = c
+            return c
         except RuntimeError as e:
             if "ERP 404" in str(e):
                 self._hb_off = True  # luma pa ang ERP
         except Exception:
             pass
+        return False
 
     def correct_profile(self, rec: Record, fields: dict) -> tuple[bool, str]:
         """Itinatama sa ERP ang address / birth place na pinili ng encoder sa site."""
@@ -2285,6 +2296,23 @@ ERP_LOGIN_JS = """() => { try {
 } catch (e) { return ''; } }"""
 
 
+SET_THIS_PC_JS = """(rid) => { try {
+  if (localStorage.getItem('primadz_pnp_this_pc_runner') !== rid) localStorage.setItem('primadz_pnp_this_pc_runner', rid);
+  return true; } catch (e) { return false; } }"""
+
+
+def set_erp_this_pc(ctx, runner_id: str):
+    """Inilalagay sa ERP window ang PC ID ng computer na ito ("PC na ito" sa POS), para laging tugma."""
+    if ctx is None or not runner_id:
+        return
+    for pg in list(getattr(ctx, "pages", []) or []):
+        try:
+            if pg.url.startswith("http"):
+                pg.evaluate(SET_THIS_PC_JS, runner_id)
+        except Exception:
+            continue
+
+
 def erp_login_email(ctx) -> str:
     """Ang account na naka-login sa ERP window (kaliwa); blangko kapag wala pang naka-login."""
     if ctx is None:
@@ -2644,6 +2672,49 @@ def ensure_launcher(here: Path) -> str:
     return ""
 
 
+def machine_id(here: Path) -> str:
+    """Sariling ID ng computer na ito (ginagawa minsan, naka-save sa machine.id; hindi isinasama sa package)."""
+    import uuid
+    f = here / "machine.id"
+    try:
+        v = f.read_text(encoding="utf-8").strip()
+        if v:
+            return v[:80]
+    except OSError:
+        pass
+    v = uuid.uuid4().hex
+    try:
+        f.write_text(v, encoding="utf-8")
+    except OSError:
+        pass
+    return v
+
+
+def computer_pc_id() -> str:
+    """PC ID mula sa pangalan ng computer (hindi nagbabago, hindi galing sa pangalan ng tao)."""
+    import socket
+    host = re.sub(r"[^A-Z0-9-]", "", (socket.gethostname() or "").upper().split(".")[0])[:40]
+    return host or "PC"
+
+
+def resolve_runner_id(cfg: dict, here: Path) -> str:
+    """Ang PC ID ng computer na ito: ang "runner_id" sa config.json; kapag wala, ang pangalan ng computer (ise-save).
+    Hindi na ginagamit ang pangalan ng encoder (puwedeng pareho sa dalawang PC, kaya nag-aagawan sila sa Encode)."""
+    rid = str(cfg.get("runner_id") or "").strip()
+    if rid:
+        return rid[:80]
+    rid = computer_pc_id()
+    try:
+        import json
+        saved = load_config(here)
+        saved["runner_id"] = rid
+        (here / "config.json").write_text(json.dumps(saved, indent=2), encoding="utf-8")
+        cfg["runner_id"] = rid
+    except Exception:
+        pass
+    return rid
+
+
 def start_side_window(here: Path, script: str, lock_name: str, label: str) -> bool:
     """Binubuksan ang ibang encoder (PrimeOne TPL o NBI) sa HIWALAY na window (isang pindot para sa lahat)."""
     import subprocess
@@ -2731,7 +2802,24 @@ def main():
             cfg["pnp_password"] = OFFICE_PNP_PASSWORD
         store = ErpStore(cfg["erp_url"], cfg["runner_token"], cfg["pnp_password"],
                          str(cfg.get("branch", "")).upper(), bool(cfg.get("include_errors")),
-                         runner_id=str(cfg.get("runner_id") or cfg.get("encoder_name") or ""))
+                         runner_id=resolve_runner_id(cfg, here))
+        store.machine_id = machine_id(here)
+        # Iisang PC ID lang bawat computer: kapag may ibang computer na online na may parehong ID (hal. kinopya ang
+        # config.json), kusang lilipat ang PC na ito sa sariling ID (PC ID + pangalan ng computer).
+        if store.heartbeat(str(cfg.get("encoder_name") or "")):
+            new_id = f"{store.runner_id}-{computer_pc_id()}"[:80]
+            if new_id != store.runner_id:
+                print(f"[!] Ang PC ID na {store.runner_id} ay gamit ng ibang computer. Ang PC na ito ay {new_id} na.")
+                store.runner_id = new_id
+                try:
+                    import json
+                    saved = load_config(here)
+                    saved["runner_id"] = new_id
+                    (here / "config.json").write_text(json.dumps(saved, indent=2), encoding="utf-8")
+                except Exception:
+                    pass
+                store.heartbeat(str(cfg.get("encoder_name") or ""))
+        print(f"PC ID ng computer na ito: {store.runner_id}")
         # NBI (NPC + NBI): tumatakbo sa loob ng program na ito, gamit ang parehong PC ID ng PNP.
         # Pagka-DONE ng PNP, kukunin agad ang NBI at bubuksan ang Google Chrome.
         if cfg.get("run_nbi", True):
@@ -2833,9 +2921,15 @@ def main():
         erp_ctx = None
         if LAYOUT["side_by_side"] and cfg.get("open_erp_window", True) and cfg.get("erp_url"):
             erp_ctx = open_erp_window(pw, here, cfg["erp_url"])
+        if erp_ctx is not None and getattr(store, "runner_id", ""):
+            set_erp_this_pc(erp_ctx, store.runner_id)
         if erp_from_window:
             global ERP_USER_HOOK
-            ERP_USER_HOOK = lambda: erp_login_email(erp_ctx)
+
+            def _erp_user_hook():
+                set_erp_this_pc(erp_ctx, getattr(store, "runner_id", ""))  # pagkatapos ng login/reload ng ERP
+                return erp_login_email(erp_ctx)
+            ERP_USER_HOOK = _erp_user_hook
             if erp_ctx is None:
                 print("[!] Hindi mabuksan ang ERP window; itatanong na lang ang ERP account.")
                 try:
