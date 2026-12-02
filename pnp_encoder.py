@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.2.8"
+VERSION = "2026.12.2.9"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -2079,7 +2079,8 @@ def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc,
             if not waiting_msg and busy == 0:
                 print(f"Naghihintay ng applicant mula sa POS (bawat {watch or 3}s). Ctrl+C para huminto.")
                 waiting_msg = True
-            store.heartbeat(name, busy=busy > 0)
+            refresh_erp_user(store)
+            store.heartbeat(getattr(store, "erp_user", "") or name, busy=busy > 0)
             for _ in range(max(1, watch or 3) * 5):
                 if STOP_EVENT.is_set():
                     break
@@ -2095,6 +2096,40 @@ def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc,
 
 
 LAYOUT = {"side_by_side": False}  # pinupunan sa main() mula sa config
+
+ERP_LOGIN_JS = """() => { try {
+  const s = JSON.parse(localStorage.getItem('primadz_auth_session_v1') || 'null');
+  return s && s.email && (!s.expiresAt || s.expiresAt > Date.now()) ? String(s.email) : '';
+} catch (e) { return ''; } }"""
+
+
+def erp_login_email(ctx) -> str:
+    """Ang account na naka-login sa ERP window (kaliwa); blangko kapag wala pang naka-login."""
+    if ctx is None:
+        return ""
+    for pg in list(getattr(ctx, "pages", []) or []):
+        try:
+            email = pg.evaluate(ERP_LOGIN_JS)
+        except Exception:
+            continue
+        if email:
+            return str(email).strip()
+    return ""
+
+
+ERP_USER_HOOK = None  # tinatawag bawat ikot: kinukuha ulit ang naka-login sa ERP (kapag nagpalit ng encoder)
+
+
+def refresh_erp_user(store):
+    if ERP_USER_HOOK is None:
+        return
+    try:
+        u = ERP_USER_HOOK()
+    except Exception:
+        return
+    if u and u != getattr(store, "erp_user", ""):
+        store.erp_user = u
+        print(f"Naka-link sa ERP account: {u} (pareho ng naka-login sa ERP)")
 
 
 def screen_size() -> tuple[int, int]:
@@ -2233,8 +2268,7 @@ def setup_config(here: Path) -> bool:
         branch = {"1": "SAN_PABLO", "2": "CABUYAO"}.get(b, "")
         runner_id = input("Pangalan ng PC na ito (hal. SP-PC1): ").strip() or ""
         encoder = ""
-        print("Tip: iwanang blangko ang ERP username kung nagpapalitan ang encoder; itatanong ito tuwing bubuksan.")
-        erp_username = input("ERP username ng gumagamit ng PC na ito (Enter = itanong tuwing takbo): ").strip()
+        erp_username = ""  # kinukuha sa naka-login sa ERP window (hindi na itinatanong)
         pnp_password = OFFICE_PNP_PASSWORD  # universal password ng office; hindi na itinatanong
     except (EOFError, KeyboardInterrupt):
         return False
@@ -2535,7 +2569,10 @@ def main():
         store = Workbook(path)
         log_dir = path.parent / "logs"
 
-    if use_erp:
+    # Sa ERP window kukunin ang naka-login (hindi na itatanong sa terminal), kapag bubuksan ang ERP window
+    erp_from_window = bool(use_erp and cfg.get("side_by_side", True) and cfg.get("open_erp_window", True)
+                           and cfg.get("erp_url") and not str(cfg.get("erp_username") or "").strip())
+    if use_erp and not erp_from_window:
         erp_user = str(cfg.get("erp_username") or "").strip()
         if not erp_user:
             try:
@@ -2547,7 +2584,8 @@ def main():
             return
         store.erp_user = erp_user
         print(f"Naka-link sa ERP account: {erp_user}")
-    name = cfg.get("encoder_name") or (getattr(store, "erp_user", "") if use_erp else "") or ask_name()
+    name = (cfg.get("encoder_name") or (getattr(store, "erp_user", "") if use_erp else "")
+            or ("ERP" if erp_from_window else "") or ask_name())
     if not name:
         print("Kailangan ang pangalan ng encoder.")
         return
@@ -2613,6 +2651,27 @@ def main():
         erp_ctx = None
         if LAYOUT["side_by_side"] and cfg.get("open_erp_window", True) and cfg.get("erp_url"):
             erp_ctx = open_erp_window(pw, here, cfg["erp_url"])
+        if erp_from_window:
+            global ERP_USER_HOOK
+            ERP_USER_HOOK = lambda: erp_login_email(erp_ctx)
+            if erp_ctx is None:
+                print("[!] Hindi mabuksan ang ERP window; itatanong na lang ang ERP account.")
+                try:
+                    store.erp_user = input("ERP username ng naka-duty sa PC na ito: ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    store.erp_user = ""
+            else:
+                print("Mag-login sa ERP (window sa kaliwa). Ang naka-login doon ang gagamitin dito.")
+                while not store.erp_user:
+                    store.erp_user = erp_login_email(erp_ctx)
+                    if not store.erp_user:
+                        try:
+                            erp_ctx.pages[0].wait_for_timeout(1500)
+                        except Exception:
+                            time.sleep(1.5)
+                print(f"Naka-link sa ERP account: {store.erp_user} (pareho ng naka-login sa ERP)")
+            if not cfg.get("encoder_name") and store.erp_user:
+                name = store.erp_user
         # ERP lang ang bukas sa simula; ang window ng PNP ay bubukas lang kapag may Encode (isa bawat applicant)
         if getattr(store, "claim_supported", False):
             if max_par > 1:

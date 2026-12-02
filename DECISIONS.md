@@ -189,3 +189,5 @@
 
 ## Shortcut sa Windows: mas matibay (2026-12-02, bersyon 2026.12.2.1)
 - Sa isang PC, inabot ng mahigit 30s ang PowerShell kaya hindi nagawa ang "Smart Encoder" sa Desktop. Ngayon: VBScript (cscript) muna, PowerShell kapag pumalya; ginagawa sa likod (hindi na pinapatagal ang pagbukas). Kapag pumalya pa rin: may mano-manong hakbang sa mensahe (run.bat > Send to > Desktop; Change Icon > assets\icon.ico), at hindi na susubukan ulit sa parehong bersyon (`launcher.failed`).
+
+- **2026-12-02 (Christian):** Sa terminal ng Smart Encoder, hindi na itinatanong ang ERP username: kinukuha ang account na naka-login sa ERP window (kaliwa), at sinusundan kapag nagpalit ng naka-login. Kapag naka-set ang `"erp_username"` sa config.json, iyon pa rin ang gamit. (2026.12.2.9)
