@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.2.14"
+VERSION = "2026.12.2.15"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -2823,7 +2823,7 @@ def main():
         store.machine_id = machine_id(here)
         # Iisang PC ID lang bawat computer: kapag may ibang computer na online na may parehong ID (hal. kinopya ang
         # config.json), kusang lilipat ang PC na ito sa sariling ID (PC ID + pangalan ng computer).
-        if store.heartbeat(str(cfg.get("encoder_name") or "")):
+        if store.heartbeat(""):
             new_id = f"{store.runner_id}-{computer_pc_id()}"[:80]
             if new_id != store.runner_id:
                 print(f"[!] Ang PC ID na {store.runner_id} ay gamit ng ibang computer. Ang PC na ito ay {new_id} na.")
@@ -2835,7 +2835,7 @@ def main():
                     (here / "config.json").write_text(json.dumps(saved, indent=2), encoding="utf-8")
                 except Exception:
                     pass
-                store.heartbeat(str(cfg.get("encoder_name") or ""))
+                store.heartbeat("")
         print(f"PC ID ng computer na ito: {store.runner_id}")
         print("ERP: " + store.check_online())
         # NBI (NPC + NBI): tumatakbo sa loob ng program na ito, gamit ang parehong PC ID ng PNP.
@@ -2844,7 +2844,7 @@ def main():
             try:
                 import nbi_encoder
                 nbi_encoder.start_in_background(store.runner_id, cfg, here)
-                print(f"NBI: handa na (PC {store.runner_id}); bubukas ang Google Chrome pagkatapos ng PNP ng NPC + NBI.")
+                print(f"NBI: handa na (PC {store.runner_id}); bubukas ang Google Chrome kapag may Encode na NPC + NBI.")
             except Exception as e:
                 print(f"[!] Hindi masimulan ang NBI: {e}")
         log_dir = here / "logs"
@@ -2858,8 +2858,10 @@ def main():
         log_dir = path.parent / "logs"
 
     # Sa ERP window kukunin ang naka-login (hindi na itatanong sa terminal), kapag bubuksan ang ERP window
+    # Ang naka-login sa ERP window ang laging gamit (hindi ang "erp_username" o "encoder_name" sa config.json);
+    # ang config ay para lang kapag walang ERP window.
     erp_from_window = bool(use_erp and cfg.get("side_by_side", True) and cfg.get("open_erp_window", True)
-                           and cfg.get("erp_url") and not str(cfg.get("erp_username") or "").strip())
+                           and cfg.get("erp_url"))
     if use_erp and not erp_from_window:
         erp_user = str(cfg.get("erp_username") or "").strip()
         if not erp_user:
@@ -2872,8 +2874,8 @@ def main():
             return
         store.erp_user = erp_user
         print(f"Naka-link sa ERP account: {erp_user}")
-    name = (cfg.get("encoder_name") or (getattr(store, "erp_user", "") if use_erp else "")
-            or ("ERP" if erp_from_window else "") or ask_name())
+    name = (("ERP" if erp_from_window else "") or cfg.get("encoder_name")
+            or (getattr(store, "erp_user", "") if use_erp else "") or ask_name())
     if not name:
         print("Kailangan ang pangalan ng encoder.")
         return
@@ -2888,8 +2890,14 @@ def main():
         print("Hindi makuha ang listahan:", e)
         ask_retry(f"Hindi makuha ang listahan: {e}")
         return
+    if erp_from_window and queue:
+        # Huwag hawakan ang applicant habang hinihintay ang login sa ERP window: kukunin ulit pagkatapos
+        for rec in queue:
+            store.release(rec)
+        queue = []
+    hb_name = lambda: getattr(store, "erp_user", "") or ("" if erp_from_window else name)
     if hasattr(store, "heartbeat"):
-        store.heartbeat(name)
+        store.heartbeat(hb_name())
         # "Online" bawat 30s kahit abala sa isang applicant, para hindi magmukhang offline ang PC na ito sa ERP
         import threading
 
@@ -2897,13 +2905,12 @@ def main():
             while True:
                 time.sleep(30)
                 try:
-                    store.heartbeat(name, busy=True)
+                    store.heartbeat(hb_name(), busy=True)
                 except Exception:
                     pass
         threading.Thread(target=_keep_alive, daemon=True, name="erp-heartbeat").start()
-    if getattr(store, "claim_supported", False):
-        print(f"Claim mode (maraming PC). Runner ID: {store.runner_id}")
-    print(f"{len(queue)} applicant ang ipoproseso{' (isa-isa, naka-lock)' if getattr(store, 'claim_supported', False) else ''}.")
+    if not erp_from_window:
+        print(f"{len(queue)} applicant ang ipoproseso{' (isa-isa, naka-lock)' if getattr(store, 'claim_supported', False) else ''}.")
     if not queue and not watch:
         ask_retry("Walang applicant na naghihintay (Pending / Account Created / Profile Saved).")
         return
@@ -2949,13 +2956,18 @@ def main():
                 return erp_login_email(erp_ctx)
             ERP_USER_HOOK = _erp_user_hook
             if erp_ctx is None:
-                print("[!] Hindi mabuksan ang ERP window; itatanong na lang ang ERP account.")
-                try:
-                    store.erp_user = input("ERP username ng naka-duty sa PC na ito: ").strip()
-                except (EOFError, KeyboardInterrupt):
-                    store.erp_user = ""
+                print("[!] Hindi mabuksan ang ERP window.")
+                store.erp_user = str(cfg.get("erp_username") or "").strip()
+                if not store.erp_user:
+                    try:
+                        store.erp_user = input("ERP username ng naka-duty sa PC na ito: ").strip()
+                    except (EOFError, KeyboardInterrupt):
+                        store.erp_user = ""
+                if store.erp_user:
+                    print(f"Naka-link sa ERP account: {store.erp_user}")
             else:
-                print("Mag-login sa ERP (window sa kaliwa). Ang naka-login doon ang gagamitin dito.")
+                if not erp_login_email(erp_ctx):
+                    print("Mag-login sa ERP (window sa kaliwa). Ang naka-login doon ang gagamitin dito.")
                 while not store.erp_user:
                     store.erp_user = erp_login_email(erp_ctx)
                     if not store.erp_user:
@@ -2964,7 +2976,7 @@ def main():
                         except Exception:
                             time.sleep(1.5)
                 print(f"Naka-link sa ERP account: {store.erp_user} (pareho ng naka-login sa ERP)")
-            if not cfg.get("encoder_name") and store.erp_user:
+            if store.erp_user:
                 name = store.erp_user
         # ERP lang ang bukas sa simula; ang window ng PNP ay bubukas lang kapag may Encode (isa bawat applicant)
         if getattr(store, "claim_supported", False):
@@ -2973,7 +2985,8 @@ def main():
                       "Ang STOP sa isang window ay STOP sa lahat.")
 
             def make_enc():
-                return Encoder(store, name, log_dir, auto_confirm=auto, payment_checkpoint=pay_cp,
+                # pangalan ng encoder = ang naka-login sa ERP ngayon (sumusunod kapag nagpalit)
+                return Encoder(store, getattr(store, "erp_user", "") or name, log_dir, auto_confirm=auto, payment_checkpoint=pay_cp,
                                profile_checkpoint=prof_cp, schedule_checkpoint=sched_cp,
                                keep_open_on_error=bool(cfg.get("keep_open_on_error", True)))
 
@@ -3006,7 +3019,7 @@ def main():
                         print(f"Naghihintay ng applicant mula sa POS (bawat {watch}s). Ctrl+C para huminto.")
                         enc._waiting_msg = True
                     if hasattr(store, "heartbeat"):
-                        store.heartbeat(name)
+                        store.heartbeat(hb_name())
                     time.sleep(watch)
                 else:
                     enc._waiting_msg = False

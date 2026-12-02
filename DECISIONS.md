@@ -199,3 +199,4 @@
   - May **machine.id** bawat computer; ang ERP ay nagbababala (conflict) kapag may ibang computer na online na may parehong PC ID, at kusang lumilipat ang bagong bukas sa `PCID-COMPUTER`.
   - Inilalagay ng Smart Encoder sa ERP window ang **"PC na ito"** (localStorage), at sinusundan ito ng POS.
   - Ang PC na walang branch sa config ay online na sa lahat ng POS.
+- **2026-12-02 (Christian):** Ang account sa terminal ay **laging ang naka-login sa ERP window** (hindi na ang `erp_username`/`encoder_name` sa config.json; ginagamit lang ang mga iyon kapag hindi mabuksan ang ERP window). Inayos din ang takbo ng terminal: hindi na kumukuha ng applicant bago mag-login sa ERP window, at hindi na "ERP" ang pangalang ipinapadala habang naghihintay. (2026.12.2.15)
