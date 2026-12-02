@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.2.11"
+VERSION = "2026.12.2.12"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -1356,14 +1356,14 @@ class Encoder:
             cp_buttons = [{"id": "save", "label": "SAVE PROFILE", "color": "#1a7f37"},
                           {"id": "reject", "label": "WRONG DATA (don't save)", "color": "#C00000"},
                           {"id": "stop", "label": "STOP ALL", "color": "#595959"}]
-            if has_record:
-                # Mali pa rin ang lumang account (hal. spelling) at walang alternate account:
-                # gumawa ng BAGONG account gamit ang alternate email (parehong details galing ERP)
+            if not getattr(self, "_reencoded", False):
+                # Laging nakikita (hiling ni Christian 2026-12-02): alternate email + RE-ENCODE (bagong account gamit ang
+                # buong data ng client galing ERP). Nakatago lang pagkatapos mismo ng isang RE-ENCODE.
                 suggestion = alt_email_for(rec.get("Email"), rec.birthdate) or ""
                 cp_html += ('<div style="background:#EDE7F6;padding:8px;border-radius:6px;margin-top:6px">'
-                            '<b>Mali ang lumang account (hal. spelling)?</b> Ilagay ang alternate email at pindutin ang '
-                            '<b>RE-ENCODE (new account)</b>: gagawa ng bagong account sa pnpclearance.ph gamit ang '
-                            'details sa ERP, at ise-save ang email sa ERP.<br>'
+                            '<b>Alternate email</b> (hal. mali ang spelling ng lumang account): ilagay ang email at pindutin '
+                            'ang <b>RE-ENCODE (new account)</b>. Gagawa ng bagong account sa pnpclearance.ph at ie-encode '
+                            'ulit ang <b>buong data ng client</b> galing ERP; ise-save sa ERP ang email.<br>'
                             f'<input id="pnp-alt-email" value="{esc(suggestion)}" '
                             'style="width:100%;margin-top:4px;padding:6px;border:1px solid #7E57C2;border-radius:6px;'
                             'font-family:monospace" onclick="event.stopPropagation()"></div>')
@@ -1671,6 +1671,7 @@ class Encoder:
         ERP. Ise-save sa ERP ang bagong email. Kapag may account na pala sa email na iyon, iyon ang gagamitin."""
         old_email = rec.get("Email")
         self.log(rec, "Re-encode", "bagong account", f"{old_email} -> {new_email}")
+        self._reencoded = True
         rec.data["Email"] = new_email
         self.has_record = False
         try:
@@ -2090,6 +2091,7 @@ class Encoder:
         page.set_default_timeout(30000)
         step = rec.status
         self.has_record = False
+        self._reencoded = False
         t0 = time.time()
         self._t_last = t0
         try:
