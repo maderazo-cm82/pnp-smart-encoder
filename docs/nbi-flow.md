@@ -148,6 +148,28 @@ May modal din na **Type of ID** (`ID_name`: UMID, PASSPORT, NATIONAL ID, PHILHEA
 - Pagka-SIGN UP, nagre-reset ang reCAPTCHA at lumalabas ang **OTP modal**: "One-Time Password (OTP)", 6 digit (`X X X X X X`), huling 4 digit ng mobile (`XXXX-XXX-NNNN`), button na **RE-SEND ONE-TIME PASSWORD (OTP) (29)** (may ~30s countdown) at **SUBMIT**. Galing sa **SMS** ang OTP → checkpoint ng encoder.
 - Tinanggap ang office email (berdeng check). Iba ang mobile number sa ikalawang registration, kaya **hindi pa nasusubok** kung tatanggihan ang parehong mobile sa pangalawang account.
 
+### Register: babaeng may asawa (o dating may asawa) [NAKITA 2026-12-02, walang SIGN UP]
+Kapag **Gender = FEMALE** at ang Civil Status ay **MARRIED, SEPARATED, WIDOW, WIDOWER, DIVORCED o ANNULLED**, nag-iiba ang form:
+
+| Field | Label | Placeholder | Required |
+|---|---|---|---|
+| `last_name` | **"Apelyido ng dalaga"** (dating "Last Name") | "Maiden Name (Apelyido ng Pag-kadalaga)" | ✱ |
+| `husband_last_name` (**bago**, sa ilalim ng Last Name) | **"Husband's Surname"** | "Husband's Surname (Apelyido ng Asawa)" | ✱ |
+
+- Hindi lumalabas para sa FEMALE + SINGLE / SINGLE PARENT, at **hindi kailanman para sa MALE**.
+- Sa **register**, `ANNULLED` ang value ng Annulled; sa **profile** ay `ANULLED`. Magkaiba: piliin ayon sa page.
+- Sa profile, ito ay `husband_surname` (Husband's Last Name).
+- **Pagkuha mula sa ERP para sa babaeng may asawa** (kinumpirma ni Christian 2026-12-02):
+
+  | NBI | Galing sa ERP (NPC) |
+  |---|---|
+  | `first_name` | First Name (+ qualifier) |
+  | `last_name` (Apelyido ng dalaga) | **Middle Name** ng ERP (apelyido noong pagkadalaga) |
+  | `husband_last_name` (Husband's Surname) | **Surname** ng ERP (apelyido ng asawa) |
+  | `middle_name` | **bagong input sa ERP: "Gitnang apelyido noong pagkadalaga"** (para sa babaeng may asawa / dating may asawa) |
+
+  (Desisyon ni Christian 2026-12-02: hiwalay na input box ito, hindi kinukuha sa Mother's Surname.)
+
 ### Activation email (para sa Hostinger Mail API)
 - **From:** `NBI Online Services <support@nbi-clearance.com>`
 - **Subject:** `NBI Online Services: Membership Confirmation`
@@ -266,6 +288,7 @@ Mayroon na sa ERP (galing PNP): pangalan, qualifier, gender, civil status, birth
 4. **Spouse Birth Place** (kapag MARRIED).
 5. **NBI Branch**: San Pablo = automatic; Cabuyao = dropdown na may 3 option (walang default).
 6. **NBI Occupation** (text input box, para sa NBI lang).
+6a. **Gitnang apelyido noong pagkadalaga** (text, required kapag FEMALE at hindi SINGLE / SINGLE PARENT). Sa NBI: Middle Name; ang Middle Name ng ERP ay magiging "Apelyido ng dalaga", at ang Surname ng ERP ay "Husband's Surname".
 7. Gawing **required** kapag NPC + NBI: Father at Mother name (o `NA`), NBI Occupation, at Spouse name kapag MARRIED (opsyonal ang mga ito sa NPC).
 8. Status: button na **PAID** (walang Reference #).
 

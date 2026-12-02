@@ -99,6 +99,7 @@
   - ERP: pagpili ng **NPC** o **NPC + NBI** sa Encode (dagdag na tanong para sa NBI; tingnan ang listahan sa docs).
   - **Address at mga Birth Place sa NBI:** walang comma at special character, `Ñ` → `N`, `-` → space. Birth Place = City/Municipality Province. Father/Mother/Spouse Name = buong pangalan (First Middle Surname); bagong input sa ERP ang Father/Mother/Spouse Birth Place.
   - **Dropdown sa NBI:** Complexion laging `FAIR`; Education at Religion ayon sa napili sa ERP form (NPC), itinutugma sa NBI; Widow → `WIDOW` (lalaki man); Occupation = **bagong text input sa ERP para sa NBI**. Pangalan: `FIRST MIDDLE SURNAME`, walang comma.
+  - **Babaeng may asawa (o dating may asawa) sa NBI register:** may "Apelyido ng dalaga" + "Husband's Surname". Mula sa ERP: Middle Name → Apelyido ng dalaga, Surname → Husband's Surname, at **bagong input "Gitnang apelyido noong pagkadalaga"** → Middle Name ng NBI.
   - **NBI branch:** San Pablo POS → `SAN PABLO LAGUNA`; Cabuyao POS → Victory Mall (Sta. Rosa), `LIANAS CALAMBA` o Sta. Rosa District Office (pinapalitan ang "Iba pa").
   - reCAPTCHA: pumasa sa **naka-install na Chrome** (`channel="chrome"`). Login ay nasa sessionStorage: iisang tab hanggang matapos.
 - **NBI module (2026-12-02, 2026.12.2.2):** `nbi_encoder.py` + ERP (Encode for: NPC / NPC + NBI, mga bagong input, NBI status at PAID sa PNP Auto Encoder at sa pila ng POS). Kinukuha lang ang NBI kapag tapos na ang PNP ng client sa parehong PC. Detalye: `docs/nbi-flow.md` → "NBI MODULE".
