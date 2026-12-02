@@ -331,3 +331,8 @@ Mayroon na sa ERP (galing PNP): pangalan, qualifier, gender, civil status, birth
 - **NBI account password = password ng office:** pinupunan na ng program ang Password at Confirm Password sa register.
 - **Sign In:** pagka-activate, kusang inilalagay ang email ng client at ang password ng office, at pinipindot ang SIGN IN.
 - Hindi na nili-logout ang webmail bawat client (iisang mailbox).
+
+### 2026.12.2.8 (hiling ni Christian)
+- Pagbukas ng Smart Encoder: **ERP lang ang bubukas**. Ang window ng PNP (Chromium) at ng NBI (Google Chrome) ay lalabas lang kapag pinindot ang **Encode**, at isinasara kapag wala nang nakapila (NBI: pagkalipas ng 30s).
+- Wala na ang naka-load na NBI page sa simula (`"nbi_prewarm": true` sa config.json kung gusto ulit).
+- Kahit `"max_parallel": 1`, hindi na bumubukas ang Chromium sa simula.

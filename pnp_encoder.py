@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.2.7"
+VERSION = "2026.12.2.8"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -2613,9 +2613,11 @@ def main():
         erp_ctx = None
         if LAYOUT["side_by_side"] and cfg.get("open_erp_window", True) and cfg.get("erp_url"):
             erp_ctx = open_erp_window(pw, here, cfg["erp_url"])
-        if max_par > 1 and getattr(store, "claim_supported", False):
-            print(f"SABAY-SABAY: hanggang {max_par} window (config: \"max_parallel\"). "
-                  "Ang STOP sa isang window ay STOP sa lahat.")
+        # ERP lang ang bukas sa simula; ang window ng PNP ay bubukas lang kapag may Encode (isa bawat applicant)
+        if getattr(store, "claim_supported", False):
+            if max_par > 1:
+                print(f"SABAY-SABAY: hanggang {max_par} window (config: \"max_parallel\"). "
+                      "Ang STOP sa isang window ay STOP sa lahat.")
 
             def make_enc():
                 return Encoder(store, name, log_dir, auto_confirm=auto, payment_checkpoint=pay_cp,

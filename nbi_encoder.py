@@ -27,7 +27,7 @@ from pnp_encoder import PANEL_JS, PANEL_LOGO, VERSION, esc, http_json, load_conf
 
 SITE = "https://clearance.nbi.gov.ph"
 POLL_SECONDS = 6
-IDLE_CLOSE_SECONDS = 120
+IDLE_CLOSE_SECONDS = 30  # isinasara ang Chrome kapag wala nang NBI na nakapila
 LOCK_NAME = "nbi.lock"
 WEBMAIL = "https://webmail.hostinger.com/"
 WEBMAIL_USER = "all.mail@primadz.com"  # catch-all: dito pumapasok ang activation email ng lahat ng client
@@ -932,7 +932,7 @@ def start_in_background(store_runner_id: str, cfg: dict, here: Path, log_print=p
         while True:  # kapag may hindi inaasahang error, magsisimula ulit pagkalipas ng ilang segundo
             try:
                 run_loop(q, here, log, slot=slot, busy=busy, busy_lock=busy_lock,
-                         prewarm=slot == 0 and bool(cfg.get("nbi_prewarm", True)), mail_password=mail_password)
+                         prewarm=slot == 0 and bool(cfg.get("nbi_prewarm", False)), mail_password=mail_password)
             except Exception as e:
                 log(f"Nag-restart ang NBI dahil sa error: {str(e).splitlines()[0][:200] if str(e) else e}")
             time.sleep(10)
