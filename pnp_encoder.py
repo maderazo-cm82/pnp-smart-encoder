@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.2.13"
+VERSION = "2026.12.2.14"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -490,6 +490,23 @@ class ErpStore:
         except Exception:
             pass
         return False
+
+    def check_online(self) -> str:
+        """Tinatanong ang ERP kung nakikita nito na online ang PC na ito (para sa POS). Ibinabalik ang mensahe."""
+        from urllib.parse import quote
+        try:
+            r = http_json("GET", f"{self.base}/api/pnp-runner/status?runnerId={quote(self.runner_id)}"
+                                 f"&branch={quote(self.branch or '')}", self.token)
+        except Exception as e:
+            return f"(hindi ma-check ang ERP: {str(e)[:120]})"
+        if r.get("onlineInBranch"):
+            return f"OK: nakikita ng ERP na online ang PC na ito ({self.runner_id}) sa POS ng {self.branch or 'lahat ng branch'}."
+        rec = r.get("record") or {}
+        return ("[!] HINDI nakikitang online ng ERP ang PC na ito. "
+                f"PC ID={self.runner_id} branch={self.branch or '-'} | talaan sa ERP: branch={rec.get('branch')} "
+                f"last_seen={rec.get('last_seen')} db_now={rec.get('db_now')} db_utc={rec.get('db_utc')} "
+                f"server={r.get('serverNow')} online_lahat={r.get('onlineAnyBranch')} bilang={r.get('onlineCount')} "
+                f"mysql={r.get('mysql')}. Ipadala ang linyang ito kay Christian.")
 
     def correct_profile(self, rec: Record, fields: dict) -> tuple[bool, str]:
         """Itinatama sa ERP ang address / birth place na pinili ng encoder sa site."""
@@ -2820,6 +2837,7 @@ def main():
                     pass
                 store.heartbeat(str(cfg.get("encoder_name") or ""))
         print(f"PC ID ng computer na ito: {store.runner_id}")
+        print("ERP: " + store.check_online())
         # NBI (NPC + NBI): tumatakbo sa loob ng program na ito, gamit ang parehong PC ID ng PNP.
         # Pagka-DONE ng PNP, kukunin agad ang NBI at bubuksan ang Google Chrome.
         if cfg.get("run_nbi", True):
