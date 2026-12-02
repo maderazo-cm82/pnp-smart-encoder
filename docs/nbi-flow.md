@@ -148,6 +148,19 @@ May modal din na **Type of ID** (`ID_name`: UMID, PASSPORT, NATIONAL ID, PHILHEA
 - Pagka-SIGN UP, nagre-reset ang reCAPTCHA at lumalabas ang **OTP modal**: "One-Time Password (OTP)", 6 digit (`X X X X X X`), huling 4 digit ng mobile (`XXXX-XXX-NNNN`), button na **RE-SEND ONE-TIME PASSWORD (OTP) (29)** (may ~30s countdown) at **SUBMIT**. Galing sa **SMS** ang OTP → checkpoint ng encoder.
 - Tinanggap ang office email (berdeng check). Iba ang mobile number sa ikalawang registration, kaya **hindi pa nasusubok** kung tatanggihan ang parehong mobile sa pangalawang account.
 
+### Register: babaeng may asawa (o dating may asawa) [NAKITA 2026-12-02, walang SIGN UP]
+Kapag **Gender = FEMALE** at ang Civil Status ay **MARRIED, SEPARATED, WIDOW, WIDOWER, DIVORCED o ANNULLED**, nag-iiba ang form:
+
+| Field | Label | Placeholder | Required |
+|---|---|---|---|
+| `last_name` | **"Apelyido ng dalaga"** (dating "Last Name") | "Maiden Name (Apelyido ng Pag-kadalaga)" | ✱ |
+| `husband_last_name` (**bago**, sa ilalim ng Last Name) | **"Husband's Surname"** | "Husband's Surname (Apelyido ng Asawa)" | ✱ |
+
+- Hindi lumalabas para sa FEMALE + SINGLE / SINGLE PARENT, at **hindi kailanman para sa MALE**.
+- Sa **register**, `ANNULLED` ang value ng Annulled; sa **profile** ay `ANULLED`. Magkaiba: piliin ayon sa page.
+- Sa profile, ito ay `husband_surname` (Husband's Last Name).
+- **Para sa ERP/encoder:** kailangan ng **apelyido sa pagkadalaga** at **apelyido ng asawa** nang magkahiwalay para sa babaeng may asawa. ⚠ Kumpirmahin kung saan kukunin sa ERP: sa NPC, ang Surname ay karaniwang apelyido ng asawa at ang Middle Name ay apelyido sa pagkadalaga. Kung ganoon, sa NBI: `last_name` = Middle Name ng ERP? `husband_last_name` = Surname ng ERP? at `middle_name` = ?
+
 ### Activation email (para sa Hostinger Mail API)
 - **From:** `NBI Online Services <support@nbi-clearance.com>`
 - **Subject:** `NBI Online Services: Membership Confirmation`
