@@ -36,6 +36,19 @@ python tests/test_pause.py       # pause sa schedule
 python tests/test_keepopen.py    # error panel (may sinadyang error)
 ```
 
+## NBI: bilis at PAUSE (config.json)
+
+Kapag wala sa config.json ang mga ito, ang default ang gamit (hindi kailangang baguhin ang mga PC).
+
+- `nbi_pace_ms` (default: kapareho ng `pace_ms`, 300; 0 = pinakamabilis): hintay (ms) bawat galaw sa NBI browser.
+- `nbi_type_delay_ms` (default 40): hintay (ms) bawat letra kapag nagta-type sa NBI form.
+- `nbi_field_gap_ms` (default 250): hintay sa pagitan ng mga field (mas matagal pagkatapos ng Gender, Civil Status at Birth Date).
+- `nbi_profile_checkpoint` (default true): titigil bago pindutin ang SAVE INFORMATION; ang encoder ang pipindot ng **SAVE** sa panel.
+- `nbi_payment_checkpoint` (default false): titigil bago ang GCash + Proceed; **CONTINUE TO PAYMENT** para tumuloy.
+- **PAUSE** sa bawat NBI panel: hihinto ang program sa susunod na ligtas na punto at hindi gagalawin ang page.
+  Ayusin ang kailangan, saka **RESUME** (hindi papatungan ang inayos mo), **ERROR (send to ERP)** o **STOP**.
+  Ang window lang na iyon ang naka-pause (hindi ang ibang NBI window o ang NPC); hawak pa rin ng PC ang client sa ERP.
+
 ## Paglabas ng bagong version (auto-update ng mga PC)
 
 1. Itaas ang `VERSION` sa itaas ng `pnp_encoder.py`.

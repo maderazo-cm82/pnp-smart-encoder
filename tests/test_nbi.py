@@ -187,7 +187,7 @@ with sync_playwright() as pw:
     b = pw.chromium.launch()
     page = b.new_context().new_page()
     logs = []
-    nb = ne.Nbi(page, logs.append)
+    nb = ne.Nbi(page, logs.append, {"profile_checkpoint": False, "type_delay_ms": 10, "field_gap_ms": 50})
     nb.mail_password = "office-pass"
     ne.process(nb, Q(), {"id": "n1", "customerName": "JUAN DELA CRUZ JR", "nbiForm": FORM})
     reg = dict(json.loads(page.evaluate("sessionStorage.getItem('reg')")))
