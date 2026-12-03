@@ -309,6 +309,36 @@ class Nbi:
         if hit:
             self.log(f"Popup: {hit}")
 
+    def modal_visible(self) -> bool:
+        """May nakikitang modal ng NBI site (hindi kasama ang panel ng encoder)?"""
+        try:
+            return bool(self.page.evaluate(
+                "() => [...document.querySelectorAll('.modal, [role=dialog], .modal-dialog, .swal2-popup')]"
+                ".some(m => !m.closest('#pnp-enc-panel') && !!(m.offsetWidth || m.offsetHeight || m.getClientRects().length))"))
+        except Exception:
+            return False
+
+    def clear_popups(self, quiet: float = 1.5, max_seconds: float = 25):
+        """UNA ito bago mag-encode: pinipindot ang mga popup (I AGREE, CLOSE, ...) hanggang wala nang lumalabas
+        sa loob ng `quiet` segundo. Sunod-sunod kasi silang lumalabas (Data Privacy, Advisory, Delivery),
+        kaya hindi sapat ang isang pindot lang."""
+        end = time.time() + max_seconds
+        last_activity = time.time()
+        while time.time() < end:
+            self.pause_point()
+            try:
+                hit = self.page.evaluate(AUTO_MODAL_JS)
+            except Exception:
+                hit = None
+            if hit:
+                self.log(f"Popup: {hit}")
+                last_activity = time.time()
+            elif self.modal_visible():
+                last_activity = time.time()  # may modal na hindi alam ng program: hintayin ang encoder / mawala
+            elif time.time() - last_activity >= quiet:
+                return
+            self.page.wait_for_timeout(450)
+
     def panel(self, key, title, html, buttons):
         try:
             self.page.evaluate(PANEL_JS, {"key": key, "title": title, "html": html, "buttons": buttons,
@@ -797,6 +827,7 @@ def process(nb: Nbi, q: NbiQueue, item: dict):
             nb.settle(1)
             refill = 0
             while True:
+                nb.clear_popups()  # una ang mga popup, saka mag-encode (kasama kapag nag-reload ang page)
                 problems = nb.fill_register(f)
                 nb.log("Register: " + ("; ".join(problems) if problems else "filled"))
                 warn = ("<div style='background:#FFF4CE;padding:6px;margin:6px 0;border-radius:6px'><b>Check:</b><br>"
@@ -829,6 +860,7 @@ def process(nb: Nbi, q: NbiQueue, item: dict):
         if not nb.profile_done():
             refill = 0
             while True:
+                nb.clear_popups()
                 problems = nb.fill_profile(f)
                 nb.log("Profile: " + ("; ".join(problems) if problems else "filled"))
                 warn = ("<div style='background:#FFF4CE;padding:6px;margin:6px 0;border-radius:6px'><b>Check:</b><br>"
@@ -869,6 +901,7 @@ def process(nb: Nbi, q: NbiQueue, item: dict):
         p.goto(SITE + "/appointment", wait_until="commit", timeout=90000)
         nb.settle(4)
         nb.step = "Branch"
+        nb.clear_popups()
         if not nb.branch_chosen():
             nb.pause_point("Branch")
             try:
