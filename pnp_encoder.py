@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.3.1"
+VERSION = "2026.12.4.1"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -779,6 +779,28 @@ CAL_EVENTS_JS = r"""
 """
 
 
+DISMISS_SUCCESS_JS = r"""() => {
+  const pops = [...document.querySelectorAll('.swal2-popup, .swal2-container')].filter(e => e.offsetParent !== null || getComputedStyle(e).display !== 'none');
+  for (const p of pops) {
+    const t = (p.innerText || '').replace(/\s+/g, ' ').trim();
+    if (!/success/i.test(t)) continue;                       // "Success", "...Successfully Updated!"
+    if (/are you sure|error|invalid|required|failed|warning/i.test(t)) continue;   // hindi ito (kailangan ng desisyon / may problema)
+    const ok = p.querySelector('.swal2-confirm') || [...p.querySelectorAll('button')].find(b => /^\s*ok\s*$/i.test(b.innerText || ''));
+    if (ok && ok.offsetParent !== null) { ok.click(); return t.slice(0, 120); }
+  }
+  return null;
+}"""
+
+
+def dismiss_success_ok(page) -> str | None:
+    """Pindutin ang OK ng "Success" popup ng PNP Clearance (hal. "Applicant Profile Successfully Updated!").
+    Hindi ginagalaw ang "Are you sure?" at ang mga may error. Ibinabalik ang teksto kung may napindot."""
+    try:
+        return page.evaluate(DISMISS_SUCCESS_JS)
+    except Exception:
+        return None
+
+
 def esc(s) -> str:
     return (str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
 
@@ -934,6 +956,7 @@ class Encoder:
         if self.take_action(page) == "stop":
             STOP_EVENT.set()
             raise StopAll("Pinindot ang STOP")
+        dismiss_success_ok(page)  # "Success ... OK" ng site: kusa nang pinipindot
 
     def page_errors(self, page) -> str:
         try:
