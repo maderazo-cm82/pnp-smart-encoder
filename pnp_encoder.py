@@ -2924,6 +2924,17 @@ def main():
                 except Exception:
                     pass
         threading.Thread(target=_keep_alive, daemon=True, name="erp-heartbeat").start()
+        # Umagang pagsusuri ng mga website (NBI, PNP, PrimeOne, webmail): iuulat sa ERP kapag may nagbago
+        try:
+            import site_watch
+            _erp = str(cfg["erp_url"]).rstrip("/")
+            site_watch.start_daily(
+                here, lambda: store.runner_id,
+                lambda rep: http_json("POST", f"{_erp}/api/pnp-runner/site-check", cfg["runner_token"], rep),
+                log=lambda m: print(f"[site-watch] {m}"),
+                enabled=bool(cfg.get("site_watch", True)))
+        except Exception as e:
+            print(f"[site-watch] hindi nasimulan: {str(e)[:100]}")
     if not erp_from_window:
         print(f"{len(queue)} applicant ang ipoproseso{' (isa-isa, naka-lock)' if getattr(store, 'claim_supported', False) else ''}.")
     if not queue and not watch:

@@ -29,3 +29,6 @@ make_shortcut.vbs
 nbi-profile*/
 nbi.lock
 machine.id
+
+# Estado ng umagang pagsusuri ng mga website (bawat PC)
+site-watch/
