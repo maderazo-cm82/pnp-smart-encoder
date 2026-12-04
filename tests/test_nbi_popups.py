@@ -45,7 +45,11 @@ with sync_playwright() as pw:
     # Walang modal: mabilis (quiet lang)
     page.evaluate("document.getElementById('m4').style.display='none'")
     t0 = time.time()
-    nb.clear_popups(quiet=0.6)
+    nb.clear_popups(quiet=0.6, min_wait=0)
     assert time.time() - t0 < 3
+    # Default: naghihintay muna (min_wait 3s) kasi may mga popup na lumalabas nang huli pagkatapos mag-load
+    t0 = time.time()
+    nb.clear_popups(quiet=0.6)
+    assert time.time() - t0 >= 3, "dapat maghintay muna ng hindi bababa sa 3s bago sabihing walang popup"
     b.close()
 print("OK: nauuna ang pagpindot sa lahat ng popup bago mag-encode")

@@ -253,11 +253,11 @@ def _cfg_bool(cfg: dict, key: str, default: bool) -> bool:
 
 
 def nbi_options(cfg: dict) -> dict:
-    """Bilis at pause ng NBI (config). Default: kasing-bagal ng NPC (pace_ms 300)."""
+    """Bilis at pause ng NBI (config). Default: mas mabagal kaysa NPC (pace 500, type 80, gap 500)."""
     return {
-        "slow_mo": _cfg_int(cfg, "nbi_pace_ms", _cfg_int(cfg, "pace_ms", 300)),
-        "type_delay_ms": _cfg_int(cfg, "nbi_type_delay_ms", 40),
-        "field_gap_ms": _cfg_int(cfg, "nbi_field_gap_ms", 250),
+        "slow_mo": _cfg_int(cfg, "nbi_pace_ms", 500),
+        "type_delay_ms": _cfg_int(cfg, "nbi_type_delay_ms", 80),
+        "field_gap_ms": _cfg_int(cfg, "nbi_field_gap_ms", 500),
         "profile_checkpoint": _cfg_bool(cfg, "nbi_profile_checkpoint", True),
         "payment_checkpoint": _cfg_bool(cfg, "nbi_payment_checkpoint", False),
     }
@@ -293,8 +293,8 @@ class Nbi:
         self.page = page
         self.log = log
         o = opts or {}
-        self.type_delay_ms = max(0, int(o.get("type_delay_ms", 40)))
-        self.field_gap_ms = max(0, int(o.get("field_gap_ms", 250)))
+        self.type_delay_ms = max(0, int(o.get("type_delay_ms", 80)))
+        self.field_gap_ms = max(0, int(o.get("field_gap_ms", 500)))
         self.profile_checkpoint = bool(o.get("profile_checkpoint", True))
         self.payment_checkpoint = bool(o.get("payment_checkpoint", False))
         self.paused = False  # nasa Python (hindi nawawala kapag nag-reload ang page)
@@ -318,12 +318,13 @@ class Nbi:
         except Exception:
             return False
 
-    def clear_popups(self, quiet: float = 1.5, max_seconds: float = 25):
+    def clear_popups(self, quiet: float = 3.0, max_seconds: float = 45, min_wait: float = 3.0):
         """UNA ito bago mag-encode: pinipindot ang mga popup (I AGREE, CLOSE, ...) hanggang wala nang lumalabas
         sa loob ng `quiet` segundo. Sunod-sunod kasi silang lumalabas (Data Privacy, Advisory, Delivery),
         kaya hindi sapat ang isang pindot lang."""
-        end = time.time() + max_seconds
-        last_activity = time.time()
+        start = time.time()
+        end = start + max_seconds
+        last_activity = start
         while time.time() < end:
             self.pause_point()
             try:
@@ -335,7 +336,7 @@ class Nbi:
                 last_activity = time.time()
             elif self.modal_visible():
                 last_activity = time.time()  # may modal na hindi alam ng program: hintayin ang encoder / mawala
-            elif time.time() - last_activity >= quiet:
+            elif time.time() - last_activity >= quiet and time.time() - start >= min_wait:
                 return
             self.page.wait_for_timeout(450)
 
@@ -544,6 +545,8 @@ class Nbi:
             self.pause_point(restore=restore, scope=scope, names=names, edited=edited)
             if n in edited:
                 continue  # binago ng encoder habang naka-pause
+            if self.modal_visible():
+                self.clear_popups(quiet=1.5, max_seconds=20, min_wait=0)  # may lumabas na popup: unahin itong pindutin
             if n == "husband_last_name" and scope.locator("input[name=husband_last_name]").count() == 0:
                 problems.append("Husband's Surname: walang field (suriin ang Gender at Civil Status)")
                 continue
