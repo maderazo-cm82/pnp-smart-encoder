@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.4.1"
+VERSION = "2026.12.4.2"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -371,9 +371,14 @@ def http_json(method: str, url: str, token: str, body: dict | None = None) -> di
     req = urllib.request.Request(url, data=data, method=method, headers={
         "X-PNP-Runner-Token": token, "Content-Type": "application/json", "Accept": "application/json",
         "User-Agent": "PNP-Auto-Encoder/1.0"})
+    t_call = time.time()
     try:
         with urllib.request.urlopen(req, timeout=30, context=_ssl_context()) as r:
-            return json.loads(r.read().decode("utf-8"))
+            out = json.loads(r.read().decode("utf-8"))
+        took = time.time() - t_call
+        if took >= 3:  # bakit mabagal: ERP o network ng PC na ito?
+            print(f"[TIMING] Mabagal ang ERP: {method} {url.split('/api/')[-1].split('?')[0]} = {took:.1f}s")
+        return out
     except urllib.error.HTTPError as e:
         try:
             msg = json.loads(e.read().decode("utf-8")).get("error")
@@ -1159,9 +1164,14 @@ class Encoder:
     # ==================================================================
     def try_login(self, page, rec: Record, timeout: float = 20) -> tuple[bool, str]:
         """Sinusubukang mag-login. Ibinabalik ang (naka-login?, mensahe ng site kung pumalya)."""
+        t_nav = time.time()
         page.goto(f"{BASE}/signin", wait_until="domcontentloaded")
+        t_loaded = time.time() - t_nav
         self.click_ok(page, timeout=1)
         page.wait_for_selector("input[type=email], input[placeholder=Email]")
+        t_form = time.time() - t_nav
+        if t_form >= 4:  # mabagal ang site o may nakaharang (popup/verification)
+            print(f"[TIMING] pnpclearance.ph/signin: bukas ang page sa {t_loaded:.1f}s, lumabas ang email box sa {t_form:.1f}s")
         page.locator("input[type=email], input[placeholder=Email]").first.fill(rec.get("Email"))
         page.locator("input[type=password]").first.fill(rec.get("Password"))
         page.get_by_role("button", name=re.compile("sign in", re.I)).first.click()
@@ -2476,6 +2486,13 @@ def copy_to_clipboard(text: str) -> bool:
 
 
 def launch_browser(pw, slot: int = 0):
+    t_launch = time.time()
+    b = _launch_browser(pw, slot)
+    print(f"[TIMING] Pagbukas ng browser: {time.time() - t_launch:.1f}s")
+    return b
+
+
+def _launch_browser(pw, slot: int = 0):
     """Sa Mac, ang naka-install na Google Chrome ang uunahin (may Mac na hindi
     suportado ng Chromium ng Playwright, hal. macOS 13). Sa Windows, Chromium muna.
     Kapag side_by_side: sa KANANG kalahati ng screen lalabas ang automation."""
