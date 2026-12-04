@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.4.3"
+VERSION = "2026.12.4.4"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -2631,6 +2631,11 @@ def apply_update(here: Path, data: dict) -> bool:
                   f"{rel}, at palitan ang pangalan ng {tmp.name} ng {rel}.")
             continue
         tmp.replace(target)
+        if rel.endswith((".command", ".sh")) and not sys.platform.startswith("win"):
+            try:
+                target.chmod(0o755)  # para ma-double-click sa Mac
+            except OSError:
+                pass
     return True
 
 
@@ -2713,28 +2718,40 @@ def ensure_launcher(here: Path) -> str:
         if sys.platform == "darwin":
             # Alisin ang "downloaded" na marka sa sariling folder ng program (walang "cannot verify" na babala)
             subprocess.run(["xattr", "-dr", "com.apple.quarantine", str(here)], capture_output=True, timeout=30)
-            app = desktop / f"{APP_NAME}.app"
-            exe = app / "Contents" / "MacOS" / "SmartEncoder"
-            script = (f'#!/bin/bash\nopen -a Terminal "{here / "run.command"}"\n')
-            if exe.exists() and exe.read_text(encoding="utf-8") == script:
-                return str(app)
-            (app / "Contents" / "MacOS").mkdir(parents=True, exist_ok=True)
-            (app / "Contents" / "Resources").mkdir(parents=True, exist_ok=True)
-            exe.write_text(script, encoding="utf-8")
-            exe.chmod(0o755)
+            # Siguraduhing may execute permission ang mga .command (nawawala ito kapag na-update o na-unzip)
+            for f in here.glob("*.command"):
+                try:
+                    f.chmod(0o755)
+                except OSError:
+                    pass
+            # .command sa Desktop: laging nagbubukas ng Terminal ang Mac (mas maaasahan kaysa sa .app na
+            # hindi napapatakbo ng ilang macOS dahil walang signature)
+            cmd = desktop / f"{APP_NAME}.command"
+            script = f'#!/bin/bash\nexec "{here / "run.command"}"\n'
+            if not (cmd.exists() and cmd.read_text(encoding="utf-8") == script):
+                cmd.write_text(script, encoding="utf-8")
+            cmd.chmod(0o755)
+            subprocess.run(["xattr", "-d", "com.apple.quarantine", str(cmd)], capture_output=True, timeout=10)
             icns = here / "assets" / "icon.icns"
-            if icns.exists():
-                (app / "Contents" / "Resources" / "icon.icns").write_bytes(icns.read_bytes())
-            (app / "Contents" / "Info.plist").write_text(
-                '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>'
-                f"<key>CFBundleName</key><string>{APP_NAME}</string>"
-                "<key>CFBundleIdentifier</key><string>com.primadz.smartencoder</string>"
-                "<key>CFBundleExecutable</key><string>SmartEncoder</string>"
-                "<key>CFBundleIconFile</key><string>icon</string>"
-                "<key>CFBundlePackageType</key><string>APPL</string>"
-                "</dict></plist>\n", encoding="utf-8")
-            subprocess.run(["touch", str(app)], capture_output=True)
-            return str(app)
+            if icns.exists():  # icon ng file (hindi mahalaga kung pumalya)
+                try:
+                    subprocess.run(
+                        ["osascript", "-l", "JavaScript", "-e",
+                         "function run(a){ObjC.import('AppKit');var i=$.NSImage.alloc.initWithContentsOfFile(a[0]);"
+                         "return $.NSWorkspace.sharedWorkspace.setIconForFileOptions(i,a[1],0);}",
+                         str(icns), str(cmd)], capture_output=True, timeout=15)
+                except Exception:
+                    pass
+            # Alisin ang dating .app na ginawa ng program na ito (hindi gumagana sa ilang Mac)
+            old_app = desktop / f"{APP_NAME}.app"
+            try:
+                old_exe = old_app / "Contents" / "MacOS" / "SmartEncoder"
+                if old_exe.exists() and "run.command" in old_exe.read_text(encoding="utf-8"):
+                    import shutil
+                    shutil.rmtree(old_app, ignore_errors=True)
+            except Exception:
+                pass
+            return str(cmd)
     except Exception as e:
         print(f"[!] Hindi magawa ang {APP_NAME} sa Desktop: {e}")
         try:  # huwag nang subukan ulit sa bersyong ito (mano-mano na lang)

@@ -1,4 +1,4 @@
-"""Smart Encoder sa Desktop (Mac .app na may icon) at isang PrimeOne window lang."""
+"""Smart Encoder sa Desktop (Mac .command na may icon) at isang PrimeOne window lang."""
 import os, sys, tempfile, time
 from pathlib import Path
 from unittest import mock
@@ -9,19 +9,19 @@ import primeone_encoder as po
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_mac_app_bundle():
+def test_mac_command_launcher():
     home = Path(tempfile.mkdtemp()); (home / "Desktop").mkdir()
+    old = home / "Desktop" / "Smart Encoder.app" / "Contents" / "MacOS"
+    old.mkdir(parents=True); (old / "SmartEncoder").write_text('#!/bin/bash\nopen -a Terminal "x/run.command"\n')
     with mock.patch.object(pe.sys, "platform", "darwin"), mock.patch.object(pe.Path, "home", return_value=home), \
          mock.patch("subprocess.run") as run:
         made = pe.ensure_launcher(ROOT)
-    app = home / "Desktop" / "Smart Encoder.app"
-    assert made == str(app)
-    exe = app / "Contents" / "MacOS" / "SmartEncoder"
-    assert os.access(exe, os.X_OK) and str(ROOT / "run.command") in exe.read_text()
-    assert (app / "Contents" / "Resources" / "icon.icns").stat().st_size > 1000
-    plist = (app / "Contents" / "Info.plist").read_text()
-    assert "<key>CFBundleIconFile</key><string>icon</string>" in plist
+    cmd = home / "Desktop" / "Smart Encoder.command"
+    assert made == str(cmd)
+    assert os.access(cmd, os.X_OK) and str(ROOT / "run.command") in cmd.read_text() and cmd.read_text().startswith("#!/bin/bash")
+    assert not (home / "Desktop" / "Smart Encoder.app").exists(), "dating .app ay inalis"
     assert any("com.apple.quarantine" in " ".join(c.args[0]) for c in run.call_args_list), "removes the download mark"
+    assert any(c.args[0][0] == "osascript" for c in run.call_args_list), "sets the icon"
 
 
 def test_windows_shortcut_vbscript_first():
@@ -63,7 +63,7 @@ def test_single_primeone_window():
 
 
 if __name__ == "__main__":
-    test_mac_app_bundle(); print("ok test_mac_app_bundle")
+    test_mac_command_launcher(); print("ok test_mac_command_launcher")
     test_windows_shortcut_vbscript_first(); print("ok test_windows_shortcut_vbscript_first")
     test_windows_shortcut_failure_is_quiet_next_time(); print("ok test_windows_shortcut_failure_is_quiet_next_time")
     test_single_primeone_window(); print("ok test_single_primeone_window")
