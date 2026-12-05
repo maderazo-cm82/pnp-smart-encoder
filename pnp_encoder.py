@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.4.8"
+VERSION = "2026.12.5.4"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -56,6 +56,7 @@ SLOT_LABEL = {"AM": "8:00 AM to 12:00 PM", "PM": "1:00 PM to 5:00 PM"}
 
 # Sabay-sabay na encode (isang Chromium window bawat applicant): STOP sa isang window = STOP sa lahat
 STOP_EVENT = threading.Event()
+RUN_STATE = {"busy": 0, "takeover": False}  # busy: ilang applicant ang bukas; takeover: pinalitan ng bagong bukas
 LOG_LOCK = threading.Lock()
 
 
@@ -490,6 +491,107 @@ def edit_form_html(rec, options: dict | None = None) -> str:
     return f'<table style="border-collapse:collapse;width:100%">{"".join(rows)}</table>'
 
 
+class PendingResults:
+    """Mga update sa ERP na hindi naipadala (mabagal o offline ang ERP). Naka-save sa logs/<file> para hindi
+    mawala kahit isara ang program, at ipinapadala ulit hanggang tanggapin ng ERP. Isa lang bawat applicant:
+    ang pinakabago (hindi ibinabalik ang lumang stage)."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.lock = threading.Lock()
+
+    def _load(self) -> dict:
+        import json
+        try:
+            return json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
+        except Exception:
+            return {}
+
+    def _save(self, d: dict):
+        import json
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(self.path)
+
+    @staticmethod
+    def key(url: str, body: dict) -> str:
+        return f"{url.split('/api/')[-1]}|{body.get('id')}"
+
+    def add(self, url: str, body: dict, label: str = ""):
+        with self.lock:
+            d = self._load()
+            d[self.key(url, body)] = {"url": url, "body": body, "label": label,
+                                      "since": datetime.now(PH_TZ).strftime("%Y-%m-%d %H:%M:%S")}
+            self._save(d)
+
+    def drop(self, url: str, body: dict):
+        with self.lock:
+            d = self._load()
+            if d.pop(self.key(url, body), None) is not None:
+                self._save(d)
+
+    def count(self) -> int:
+        with self.lock:
+            return len(self._load())
+
+    def flush(self, token: str) -> int:
+        """Ipinapadala ulit ang mga naiwan. Humihinto sa unang palya (malamang hindi pa maabot ang ERP).
+        Ibinabalik kung ilan pa ang naiwan."""
+        with self.lock:
+            d = self._load()
+        if not d:
+            return 0
+        for k, it in list(d.items()):
+            try:
+                http_json("POST", it["url"], token, it["body"])
+                print(f"[OK] Naitala na sa ERP ang naiwang update: {it.get('label') or k}")
+            except Exception as e:
+                if not re.search(r"ERP (400|404|409)", str(e)):
+                    break  # hindi pa maabot ang ERP: subukan ulit mamaya
+                print(f"[!] Hindi tinanggap ng ERP ang naiwang update ({it.get('label') or k}): {e}")
+            with self.lock:
+                cur = self._load()
+                if cur.get(k) == it:  # walang mas bagong update na pumalit habang nagpapadala
+                    cur.pop(k, None)
+                    self._save(cur)
+        return self.count()
+
+
+PENDING = PendingResults(Path(__file__).resolve().parent / "logs" / "pending-erp-results.json")
+
+
+def post_result(url: str, token: str, body: dict, label: str = "", tries: int = 5,
+                pending: PendingResults | None = None) -> bool:
+    """POST ng resulta sa ERP. Kapag hindi maabot ang ERP pagkatapos ng ilang subok, HINDI ito nawawala:
+    ise-save sa logs at ipapadala ulit (pending.flush). Ibinabalik kung naitala na ngayon."""
+    pending = pending or PENDING
+    for attempt in range(tries):
+        try:
+            http_json("POST", url, token, body)
+            pending.drop(url, body)  # may mas bagong update na: hindi na ipapadala ang luma
+            return True
+        except Exception as e:
+            if "ERP 404" in str(e):
+                print(f"[!] Wala na sa ERP ang record ({label}) (na-delete?). Nilaktawan ang update.")
+                pending.drop(url, body)
+                return True
+            if "ERP 409" in str(e) or "ERP 400" in str(e):
+                print(f"[!] Hindi tinanggap ng ERP ang update ({label}): {e}")
+                pending.drop(url, body)
+                return True
+            if attempt == tries - 1:
+                pending.add(url, body, label)
+                print("=" * 70)
+                print(f"[!] HINDI PA NAITALA SA ERP ang update ({label}): {e}")
+                print("    Naka-save ito sa logs/ at kusang ipapadala ulit kapag naabot na ang ERP.")
+                print("    Huwag i-Encode ulit ang applicant na ito sa ibang PC.")
+                print("=" * 70)
+                return False
+            time.sleep(3)
+    return False
+
+
 def profile_to_row(item: dict, password: str) -> dict:
     p = item.get("pnpProfile") or {}
     r = item.get("pnpResult") or {}
@@ -700,21 +802,12 @@ class ErpStore:
             "encoder": cell_str(d.get("Encoder")),
             "remarks": cell_str(d.get("Remarks / Error")),
         }
-        for attempt in range(5):
-            try:
-                http_json("POST", f"{self.base}/api/pnp-runner/result", self.token, body)
-                return
-            except Exception as e:
-                if "ERP 404" in str(e):
-                    print(f"[!] Wala na sa ERP ang record ni {d.get('Email')} (na-delete?). Nilaktawan ang update.")
-                    return
-                if "ERP 409" in str(e):
-                    print(f"[!] Hawak na ng ibang PC ang record ni {d.get('Email')}: {e}")
-                    return
-                if attempt == 4:
-                    print(f"[!] Hindi ma-update ang ERP para sa {d.get('Email')}: {e}")
-                    return
-                time.sleep(3)
+        post_result(f"{self.base}/api/pnp-runner/result", self.token, body,
+                    label=f"{d.get('Email')} -> {body['stage']}")
+
+    def flush_pending(self) -> int:
+        """Ipinapadala ulit ang mga update na hindi naitala dati (mabagal o offline ang ERP)."""
+        return PENDING.flush(self.token)
 
 
 def load_config(folder: Path) -> dict:
@@ -1006,6 +1099,12 @@ class Encoder:
 
     # ---------- panel / approvals ----------
     def panel(self, page, key, title, html, buttons):
+        n = PENDING.count() if isinstance(self.book, ErpStore) else 0
+        if n:
+            html = (f'<div style="background:#FCE4D6;color:#C00000;padding:6px;border-radius:6px;margin-bottom:6px">'
+                    f'<b>{n} update ang HINDI PA NAITALA sa ERP</b> (mabagal o offline ang ERP). Kusang ipinapadala '
+                    'ulit; tingnan ang terminal.</div>') + html
+            key = f"{key}-p{n}"
         try:
             page.evaluate(PANEL_JS, {"key": key, "title": title, "html": html, "buttons": buttons,
                                      "logo": PANEL_LOGO})
@@ -2514,6 +2613,13 @@ def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc,
     waiting_msg = False
     try:
         while not STOP_EVENT.is_set():
+            # Unahin ang mga update na hindi naitala dati, bago kumuha ng bago (kada 15s habang may naiwan)
+            if hasattr(store, "flush_pending") and time.time() - getattr(store, "_last_flush", 0) > 15:
+                store._last_flush = time.time()
+                try:
+                    store.flush_pending()
+                except Exception as e:
+                    print("[!] Hindi maipadala ang mga naiwang update:", e)
             started = False
             for rec in pending:
                 erp_id = rec.data.get("_erp_id")
@@ -2538,6 +2644,7 @@ def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc,
             pending = []
             with lock:
                 busy, ids = len(active), list(active)
+            RUN_STATE["busy"] = busy
             if busy < max_par:
                 try:
                     pending = [r for r in store.records(exclude=ids) if r.status in RESUMABLE]
@@ -3061,6 +3168,51 @@ def start_nbi_window(here: Path) -> bool:
     return start_side_window(here, "nbi_encoder.py", "nbi.lock", "NBI")
 
 
+def _encoding_now() -> bool:
+    if RUN_STATE["busy"] > 0:
+        return True
+    nbi = sys.modules.get("nbi_encoder")
+    return bool(nbi is not None and getattr(nbi, "BUSY", None))
+
+
+def _taken_over():
+    """Binuksan ulit ang Smart Encoder: ihinto ito para ang bago ang tumakbo (isa lang sa notification area)."""
+    print("[i] Binuksan ulit ang Smart Encoder: isinasara ang window na ito (ang bago na ang tatakbo).")
+    RUN_STATE["takeover"] = True
+    STOP_EVENT.set()
+
+    def force():  # kapag hindi tumigil (hal. naghihintay ng login sa ERP): isara na
+        time.sleep(15)
+        try:
+            import tray
+            tray.close_console()
+        except Exception:
+            pass
+        os._exit(0)
+    threading.Thread(target=force, daemon=True).start()
+
+
+def single_instance(here: Path) -> bool:
+    """Isang Smart Encoder lang bawat PC. Ibinabalik ang False kapag ang dating bukas ang mananatili."""
+    try:
+        import instance
+        import tray
+    except Exception:
+        return True
+    try:
+        res = instance.claim(here, _encoding_now, _taken_over, tray.show_console)
+    except Exception as e:
+        print(f"[i] Hindi masuri kung may bukas pang Smart Encoder: {e}")
+        return True
+    if res == "other":
+        print("[!] Bukas pa ang Smart Encoder at may ine-encode. Hindi ito isinara; ipinakita ang terminal nito "
+              "(i-click din ang icon sa tabi ng orasan). Isasara ang window na ito.")
+        time.sleep(6)
+        tray.close_console()
+        return False
+    return True
+
+
 def main():
     global USE_TK
     here = Path(__file__).resolve().parent
@@ -3071,6 +3223,8 @@ def main():
     cfg = load_config(here)
     print(f"PNP Smart Encoder bersyon {VERSION}")
     self_update(cfg, here)
+    if not single_instance(here):
+        return
     # Sa likod ginagawa (hindi pinapatagal ang pagbukas ng program kahit mabagal ang PC)
     import threading as _th
     _th.Thread(target=ensure_launcher, args=(here,), daemon=True, name="desktop-launcher").start()
@@ -3292,7 +3446,21 @@ def main():
                                profile_checkpoint=prof_cp, schedule_checkpoint=sched_cp,
                                keep_open_on_error=bool(cfg.get("keep_open_on_error", True)))
 
-            run_parallel(store, queue, handled, max_par, watch, make_enc, name)
+            # Windows: terminal sa notification area (config "tray": false para i-off)
+            try:
+                import tray
+                tray.start(here, cfg, on_quit=STOP_EVENT.set)
+            except Exception as e:
+                print(f"[tray] {e}")
+            try:
+                run_parallel(store, queue, handled, max_par, watch, make_enc, name)
+            finally:
+                try:
+                    import tray
+                    if not RUN_STATE["takeover"]:
+                        tray.stop()  # ipakita ulit ang terminal bago matapos
+                except Exception:
+                    pass
             print("Tapos. Na-update ang ERP.")
             return
         browser = launch_browser(pw)
@@ -3339,3 +3507,9 @@ def main():
 
 if __name__ == "__main__":
     main()
+    if RUN_STATE["takeover"]:  # pinalitan ng bagong bukas: isara ang terminal na ito (walang "pause")
+        try:
+            import tray
+            tray.close_console()
+        except Exception:
+            pass

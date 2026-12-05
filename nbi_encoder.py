@@ -23,7 +23,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from pnp_encoder import PANEL_JS, PANEL_LOGO, VERSION, esc, http_json, load_config
+from pnp_encoder import PANEL_JS, PANEL_LOGO, VERSION, PendingResults, esc, http_json, load_config, post_result
 
 SITE = "https://clearance.nbi.gov.ph"
 POLL_SECONDS = 6
@@ -36,6 +36,9 @@ ACTIVATION_RE = re.compile(r"ACTIVATION LINK|ACCOUNT ACTIVATION", re.I)
 
 class StopAll(Exception):
     pass
+
+
+BUSY: set = set()  # mga NBI client na ginagawa ngayon sa PC na ito
 
 
 # ---------------------------------------------------------------------------
@@ -159,9 +162,17 @@ class NbiQueue:
                        "excludeIds": list(exclude or [])})
         return r.get("item")
 
-    def result(self, item_id: str, stage: str, remarks: str = ""):
-        return http_json("POST", f"{self.base}/api/pnp-runner/nbi/result", self.token,
-                         {"id": item_id, "runnerId": self.runner_id, "stage": stage, "remarks": remarks})
+    # Mga NBI update na hindi naitala (mabagal o offline ang ERP): ipinapadala ulit, hindi nawawala.
+    pending = PendingResults(Path(__file__).resolve().parent / "logs" / "pending-nbi-results.json")
+
+    def result(self, item_id: str, stage: str, remarks: str = "") -> bool:
+        """Hindi nag-e-error: kapag hindi maabot ang ERP, ise-save at ipapadala ulit (flush_pending)."""
+        return post_result(f"{self.base}/api/pnp-runner/nbi/result", self.token,
+                           {"id": item_id, "runnerId": self.runner_id, "stage": stage, "remarks": remarks},
+                           label=f"NBI {item_id} -> {stage}", pending=self.pending)
+
+    def flush_pending(self) -> int:
+        return self.pending.flush(self.token)
 
 
 # ---------------------------------------------------------------------------
@@ -822,6 +833,15 @@ def process(nb: Nbi, q: NbiQueue, item: dict):
     nb.paused = False
     nb.log(f"NBI: {name}")
     try:
+        # Bawat client ay sariling tab: nasa sessionStorage ng tab ang login ng NBI ("token"; walang cookie,
+        # sinuri 2026-12-05). Pangalawang bantay: burahin ang anumang naiwang login bago magsimula.
+        try:
+            if p.url.startswith(SITE):
+                p.evaluate("() => { try { sessionStorage.clear(); } catch (e) {} }")
+                if nb.logged_in():  # naka-login pa ang dating client sa tab na ito: balik sa simula
+                    p.goto(SITE + "/", wait_until="commit", timeout=90000)
+        except Exception:
+            pass
 
         # 1) Register (bagong account). Kapag may account na: encoder ang magsa-sign in.
         if not nb.logged_in():
@@ -1079,7 +1099,14 @@ def run_loop(q: NbiQueue, here: Path, log, should_stop=lambda: False, slot: int 
                 log("Nakahanda na ang Google Chrome sa NBI (mas mabilis pagdating ng client).")
 
         try:
+            last_flush = 0.0
             while not should_stop():
+                if time.time() - last_flush > 15:
+                    last_flush = time.time()
+                    try:
+                        q.flush_pending()
+                    except Exception as e:
+                        log(f"Hindi maipadala ang mga naiwang NBI update: {e}")
                 try:
                     with busy_lock:
                         exclude = list(busy)
@@ -1193,7 +1220,7 @@ def start_in_background(store_runner_id: str, cfg: dict, here: Path, log_print=p
     mail_password = str(cfg.get("webmail_password") or cfg.get("pnp_password") or "")
     opts = nbi_options(cfg)
     log(f"NBI bilis: {opts['slow_mo']} ms bawat galaw; profile checkpoint: {'ON' if opts['profile_checkpoint'] else 'OFF'}")
-    busy: set = set()
+    busy: set = BUSY  # nakikita ng Smart Encoder (hindi isinasara kapag may NBI na ginagawa)
     busy_lock = threading.Lock()
 
     def worker(slot: int):

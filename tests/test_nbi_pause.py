@@ -113,7 +113,9 @@ with sync_playwright() as pw:
     page2 = b.new_page()
     page2.goto(BASE + "/profile/?mode=checkpoint")
     nb2 = ne.Nbi(page2, logs.append, dict(OPTS, profile_checkpoint=True))
-    nb2.logged_in = lambda: True
+    _calls = []
+    # Ang unang tanong (bantay sa simula ng process: naiwang login ng dating client) ay HINDI naka-login; pagkatapos, naka-login.
+    nb2.logged_in = lambda: bool(_calls.append(1) or len(_calls) > 1)
     nb2.branch_chosen = lambda: True
     results = []
 
