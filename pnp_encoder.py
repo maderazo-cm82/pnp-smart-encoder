@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.4.4"
+VERSION = "2026.12.4.5"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -501,6 +501,25 @@ class ErpStore:
             pass
         return False
 
+    def report_timing(self, step: str, result: str, seconds: float):
+        """Ipinapadala sa ERP ang oras ng bawat hakbang (walang pangalan/email) para masukat ang bagal.
+        Sa background thread: hindi nito pinapabagal ang encode, at tahimik kapag pumalya."""
+        if getattr(self, "_timing_off", False):
+            return
+        import threading
+
+        def send():
+            try:
+                http_json("POST", f"{self.base}/api/pnp-runner/timing", self.token, {
+                    "runnerId": self.runner_id, "version": VERSION, "step": step[:40],
+                    "result": result[:40], "seconds": round(float(seconds), 1)})
+            except RuntimeError as e:
+                if "ERP 404" in str(e):
+                    self._timing_off = True  # luma pa ang ERP
+            except Exception:
+                pass
+        threading.Thread(target=send, daemon=True, name="erp-timing").start()
+
     def check_online(self) -> str:
         """Tinatanong ang ERP kung nakikita nito na online ang PC na ito (para sa POS). Ibinabalik ang mensahe."""
         from urllib.parse import quote
@@ -828,9 +847,16 @@ class Encoder:
 
     # ---------- logging ----------
     def log(self, rec: Record, step: str, result: str, detail: str = ""):
+        took = None
         if getattr(self, "_t_last", None) is not None:
-            detail = f"{detail} (+{time.time() - self._t_last:.1f}s)".strip()
+            took = time.time() - self._t_last
+            detail = f"{detail} (+{took:.1f}s)".strip()
         self._t_last = time.time()
+        if took is not None and hasattr(self.book, "report_timing"):
+            try:
+                self.book.report_timing(step, result, took)
+            except Exception:
+                pass
         with LOG_LOCK:
             new = not self.log_path.exists()
             with open(self.log_path, "a", newline="", encoding="utf-8-sig") as f:
@@ -1109,6 +1135,7 @@ class Encoder:
     def auto_register(self, page, rec: Record, terms_ok: bool) -> str:
         if not terms_ok:
             raise ValueError("Hindi ma-check ang Terms & Conditions")
+        self.log(rec, "Reg: form filled", "OK")
         self.status(page, rec, "Registration", "CREATE ACCOUNT → Confirm → Yes")
         self.click_visible(page, self.btn(page, r"^\s*create account\s*$"), 10, "CREATE ACCOUNT")
         confirm = self.btn(page, r"confirm\s*&\s*create account")
@@ -1132,13 +1159,16 @@ class Encoder:
             if EMAIL_EXISTS_RE.search(err or ""):
                 raise EmailExists(err)
             time.sleep(0.4)
+        self.log(rec, "Reg: confirm shown", "OK")
         self.click_visible(page, confirm, 3, "Confirm & Create Account")
         self.click_visible(page, self.btn(page, r"yes,?\s*create account"), 10, "Yes, Create Account")
+        self.log(rec, "Reg: yes clicked", "OK")
         # Pagkatapos ng Yes: /signin (tagumpay) o "Registration failed. Email already exists."
         end = time.time() + 30
         while time.time() < end:
             self.check_stop(page)
             if "/signin" in page.url:
+                self.log(rec, "Reg: site finished", "OK")
                 return "done"
             err = self.page_errors(page)
             if EMAIL_EXISTS_RE.search(err or ""):

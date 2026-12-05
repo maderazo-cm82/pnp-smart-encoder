@@ -10,6 +10,7 @@ import test_flow as tf
 
 TOKEN = "x" * 32
 RESULTS = []
+TIMINGS = []
 ITEM = {
     "id": "tx-1", "date": "2026-11-26", "branchId": "SAN_PABLO", "customerEmail": "santos.mr90@primadz.com",
     "pnpProfile": {
@@ -40,7 +41,10 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        RESULTS.append(body)
+        if self.path.split("?")[0].endswith("/timing"):
+            TIMINGS.append(body)  # oras ng bawat hakbang: hindi resulta ng encode
+        else:
+            RESULTS.append(body)
         self._send(200, {"success": True})
 
 
