@@ -19,6 +19,14 @@ def wf(page, done, key, title, html, buttons, poll=0.5):
         page.evaluate(pe.PANEL_JS, {"key": key, "title": title, "html": html, "buttons": buttons})
         seen["edit_labels"] = [b["label"] for b in buttons]
         page.fill('[data-f="Mobile Number"]', "09171112222")
+        seen["tags"] = {l: page.eval_on_selector(f'[data-f="{l}"]', "e => e.tagName") for l in
+                        ("Sex", "Civil Status", "Province", "City/Municipality", "Barangay", "Mobile Number")}
+        page.select_option('[data-f="Province"]', "BATANGAS")  # cascading
+        seen["cities"] = page.eval_on_selector_all('[data-f="City/Municipality"] option', "o => o.map(x => x.textContent)")
+        page.select_option('[data-f="City/Municipality"]', "LIPA")
+        seen["brgys"] = page.eval_on_selector_all('[data-f="Barangay"] option', "o => o.map(x => x.textContent)")
+        page.select_option('[data-f="Barangay"]', "Sabang")
+        seen["sex"] = "Male" if rec.get("Sex") != "Male" else "Female"; page.select_option('[data-f="Sex"]', seen["sex"])
         return "saveedit"
     if key.startswith("profcp"):
         seen["cp"].append(([b["label"] for b in buttons], html))
@@ -46,6 +54,11 @@ assert seen["edit_labels"][0] == "SAVE", "EDIT nagiging SAVE"
 second_labels, second_html = seen["cp"][1]
 assert "SAVE PROFILE" not in second_labels and "RE-ENCODE (new account)" in second_labels and "09171112222" in second_html
 merged = [r for r in te.RESULTS if (r.get("profile") or {}).get("mobileNumber")]
+assert seen["tags"] == {"Sex": "SELECT", "Civil Status": "SELECT", "Province": "SELECT", "City/Municipality": "SELECT",
+                        "Barangay": "SELECT", "Mobile Number": "INPUT"}, seen["tags"]
+assert "LIPA" in seen["cities"] and "CABUYAO" not in seen["cities"] and "Sabang" in seen["brgys"], seen
+pm = [r for r in te.RESULTS if (r.get("profile") or {}).get("barangay") == "Sabang"]
+assert pm and pm[0]["profile"]["province"] == "BATANGAS" and pm[0]["profile"]["city"] == "LIPA" and pm[0]["profile"]["sex"] == seen["sex"], te.RESULTS
 assert merged and merged[0]["profile"]["mobileNumber"] == "09171112222" and merged[0]["profile"].get("resyncNbi") is True, te.RESULTS
 assert tf.CAPTURE.get("register", {}).get("email") == "old.client.new1990@primadz.com"
 print("PASS test_edit_panel")

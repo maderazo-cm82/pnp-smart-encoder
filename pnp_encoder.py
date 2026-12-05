@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.4.7"
+VERSION = "2026.12.4.8"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -414,13 +414,79 @@ def client_name(rec) -> str:
                                 rec.get("Qualifier")) if x).strip()
 
 
-def edit_form_html(rec) -> str:
+# label -> susi sa ERP lists.json (dropdown). Ang iba ay text box.
+EDIT_LISTS = {"Qualifier": "qualifier", "Civil Status": "civilstatus", "PWD Category": "pwd_category",
+              "Nationality": "nationality", "Birth Place": "birthplace", "Complexion": "complexion",
+              "Blood Type": "bloodtype", "Religion": "religion", "Educational Attainment": "educationlevel",
+              "Occupation": "occupation"}
+EDIT_FIXED = {"Sex": ["Male", "Female"], "First Time Job Seeker": ["YES", "NO"]}
+
+# Cascading Province -> City -> Barangay sa panel (ang address map ay nasa window.__pnpAddr)
+ADDR_JS = r"""
+(addr) => {
+  window.__pnpAddr = addr;
+  const opts = (sel, list, cur) => {
+    const up = (cur || '').toUpperCase();
+    let html = '<option value=""></option>';
+    let hit = false;
+    for (const o of list) { const on = o.toUpperCase() === up; hit = hit || on; html += '<option' + (on ? ' selected' : '') + '>' + o.replace(/&/g,'&amp;').replace(/</g,'&lt;') + '</option>'; }
+    if (cur && !hit) html += '<option selected>' + cur.replace(/&/g,'&amp;').replace(/</g,'&lt;') + '</option>';
+    sel.innerHTML = html;
+  };
+  window.__pnpAddrChange = (level) => {
+    const q = n => document.querySelector('#pnp-enc-panel [data-f="' + n + '"]');
+    const pv = q('Province'), ct = q('City/Municipality'), br = q('Barangay');
+    const A = window.__pnpAddr || {};
+    if (level === 'province') opts(ct, Object.keys(A[pv.value] || {}), '');
+    if (level === 'province' || level === 'city') opts(br, (A[pv.value] || {})[ct.value] || [], '');
+  };
+  return true;
+}
+"""
+
+
+def _select_html(label: str, options: list[str], cur: str, onchange: str = "") -> str:
+    up = (cur or "").strip().upper()
+    opts = ['<option value=""></option>']
+    hit = False
+    for o in options:
+        on = o.upper() == up
+        hit = hit or on
+        opts.append(f'<option{" selected" if on else ""}>{esc(o)}</option>')
+    if cur and not hit:
+        opts.append(f'<option selected>{esc(cur)}</option>')
+    oc = f' onchange="{onchange}"' if onchange else ""
+    return (f'<select data-f="{esc(label)}"{oc} onclick="event.stopPropagation()" '
+            'style="width:100%;box-sizing:border-box;padding:3px;border:1px solid #1F3864;border-radius:4px">'
+            + "".join(opts) + "</select>")
+
+
+def edit_form_html(rec, options: dict | None = None) -> str:
+    lists = (options or {}).get("lists") or {}
+    addr = (options or {}).get("address") or {}
+    prov, city = (rec.get("Province") or "").strip(), (rec.get("City/Municipality") or "").strip()
+    pkey = next((k for k in addr if k.upper() == prov.upper()), "")
+    ckey = next((k for k in (addr.get(pkey) or {}) if k.upper() == city.upper()), "")
     rows = []
     for label, _ in EDIT_FIELDS:
         v = rec.get(label)  # raw (yyyy-mm-dd) para tama ang pagkaka-save sa ERP
+        if label in EDIT_FIXED:
+            if label == "First Time Job Seeker":
+                v = "YES" if str(v).strip().upper() in ("YES", "TRUE", "Y", "1") else "NO"
+            ctl = _select_html(label, EDIT_FIXED[label], v)
+        elif label in EDIT_LISTS and lists.get(EDIT_LISTS[label]):
+            ctl = _select_html(label, lists[EDIT_LISTS[label]], v)
+        elif addr and label == "Province":
+            ctl = _select_html(label, list(addr.keys()), v, "__pnpAddrChange('province')")
+        elif addr and label == "City/Municipality":
+            ctl = _select_html(label, list((addr.get(pkey) or {}).keys()), v, "__pnpAddrChange('city')")
+        elif addr and label == "Barangay":
+            ctl = _select_html(label, list((addr.get(pkey) or {}).get(ckey) or []), v)
+        else:
+            ctl = (f'<input data-f="{esc(label)}" value="{esc(v)}" onclick="event.stopPropagation()" '
+                   'style="width:100%;box-sizing:border-box;padding:3px;border:1px solid #1F3864;border-radius:4px">')
         rows.append(f'<tr><td style="color:#555;padding:2px 6px 2px 0;vertical-align:middle;font-size:12px">{esc(label)}</td>'
-                    f'<td><input data-f="{esc(label)}" value="{esc(v)}" onclick="event.stopPropagation()" '
-                    'style="width:100%;box-sizing:border-box;padding:3px;border:1px solid #1F3864;border-radius:4px"></td></tr>')
+                    f'<td>{ctl}</td></tr>')
     return f'<table style="border-collapse:collapse;width:100%">{"".join(rows)}</table>'
 
 
@@ -590,6 +656,17 @@ class ErpStore:
             return True, ""
         except Exception as e:
             return False, str(e)
+
+    def options(self) -> dict:
+        """Mga listahan ng dropdown ng ERP (para sa Edit sa panel). Kapag walang makuha: {} -> text box na lang."""
+        if getattr(self, "_options", None) is None:
+            try:
+                r = http_json("GET", f"{self.base}/api/pnp-runner/options", self.token)
+                self._options = {"lists": r.get("lists") or {}, "address": r.get("address") or {}}
+            except Exception as e:
+                print(f"[!] Walang dropdown options mula sa ERP: {e}")
+                return {}
+        return self._options
 
     def release(self, rec: Record):
         if not self.claim_supported or not rec.data.get("_erp_id"):
@@ -1548,9 +1625,14 @@ class Encoder:
                     # EDIT -> nagiging SAVE: ang mga detalye ay inieedit dito mismo sa panel
                     sv = [{"id": "saveedit", "label": "SAVE", "color": "#1a7f37"},
                           {"id": "canceledit", "label": "CANCEL", "color": "#595959"}]
+                    opts = self.book.options() if hasattr(self.book, "options") else {}
+                    try:
+                        page.evaluate(ADDR_JS, (opts or {}).get("address") or {})
+                    except Exception:
+                        pass
                     ea = self.wait_for(page, lambda: False, f"profedit{rec.row}-{attempt}",
                                        "Edit details — " + client_name(rec),
-                                       edit_form_html(rec), sv)
+                                       edit_form_html(rec, opts), sv)
                     attempt += 1
                     if ea == "saveedit":
                         vals = page.evaluate(READ_EDITS_JS) or {}

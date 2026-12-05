@@ -37,6 +37,10 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.headers.get("X-PNP-Runner-Token") != TOKEN:
             return self._send(401, {"error": "Invalid PNP runner token."})
+        if self.path.split("?")[0].endswith("/options"):
+            return self._send(200, {"success": True, "lists": {"civilstatus": ["Single", "Married"]},
+                                    "address": {"LAGUNA": {"SAN PABLO CITY": ["Atisan", "San Roque"], "CABUYAO": ["Banay-banay"]},
+                                                "BATANGAS": {"LIPA": ["Sabang"]}}})
         self._send(200, {"success": True, "items": [ITEM]})
 
     def do_POST(self):
