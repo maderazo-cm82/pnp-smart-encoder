@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.4.6"
+VERSION = "2026.12.4.7"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -387,6 +387,43 @@ def http_json(method: str, url: str, token: str, body: dict | None = None) -> di
         raise RuntimeError(f"ERP {e.code}: {msg or e.reason}") from None
 
 
+# Mga detalye na puwedeng i-edit sa checkpoint panel: (label sa Record, susi sa ERP profile, haba)
+EDIT_FIELDS = [
+    ("Given Name", "firstName"), ("Middle Name", "middleName"), ("Surname", "lastName"), ("Qualifier", "qualifier"),
+    ("Sex", "sex"), ("Civil Status", "civilStatus"), ("Birth Date", "birthDate"), ("Birth Cert Reg #", "birthCertNo"),
+    ("PWD ID Number", "pwdIdNumber"), ("PWD Category", "pwdCategory"), ("First Time Job Seeker", "firstTimeJobSeeker"),
+    ("Nationality", "nationality"), ("Birth Place", "birthPlace"), ("House No/Building/Street", "houseNo"),
+    ("Province", "province"), ("City/Municipality", "city"), ("Barangay", "barangay"),
+    ("Mobile Number", "mobileNumber"), ("Telephone", "telephone"), ("Height (cm)", "heightCm"),
+    ("Weight (kg)", "weightKg"), ("Complexion", "complexion"), ("Blood Type", "bloodType"), ("Religion", "religion"),
+    ("Educational Attainment", "educationalAttainment"), ("Occupation", "occupation"),
+    ("Father's Given Name", "fatherGivenName"), ("Father's Middle Name", "fatherMiddleName"),
+    ("Father's Surname", "fatherSurname"), ("Mother's Given Name", "motherGivenName"),
+    ("Mother's Middle Name", "motherMiddleName"), ("Mother's Surname", "motherSurname"),
+    ("Spouse Given Name", "spouseGivenName"), ("Spouse Middle Name", "spouseMiddleName"),
+    ("Spouse Surname", "spouseSurname"),
+]
+
+READ_EDITS_JS = r"""
+() => { const o = {}; document.querySelectorAll('#pnp-enc-panel [data-f]').forEach(e => { o[e.dataset.f] = e.value; }); return o; }
+"""
+
+
+def client_name(rec) -> str:
+    return " ".join(x for x in (rec.get("Given Name"), rec.get("Middle Name"), rec.get("Surname"),
+                                rec.get("Qualifier")) if x).strip()
+
+
+def edit_form_html(rec) -> str:
+    rows = []
+    for label, _ in EDIT_FIELDS:
+        v = rec.get(label)  # raw (yyyy-mm-dd) para tama ang pagkaka-save sa ERP
+        rows.append(f'<tr><td style="color:#555;padding:2px 6px 2px 0;vertical-align:middle;font-size:12px">{esc(label)}</td>'
+                    f'<td><input data-f="{esc(label)}" value="{esc(v)}" onclick="event.stopPropagation()" '
+                    'style="width:100%;box-sizing:border-box;padding:3px;border:1px solid #1F3864;border-radius:4px"></td></tr>')
+    return f'<table style="border-collapse:collapse;width:100%">{"".join(rows)}</table>'
+
+
 def profile_to_row(item: dict, password: str) -> dict:
     p = item.get("pnpProfile") or {}
     r = item.get("pnpResult") or {}
@@ -541,11 +578,15 @@ class ErpStore:
                 f"server={r.get('serverNow')} online_lahat={r.get('onlineAnyBranch')} bilang={r.get('onlineCount')} "
                 f"mysql={r.get('mysql')}. Ipadala ang linyang ito kay Christian.")
 
-    def correct_profile(self, rec: Record, fields: dict) -> tuple[bool, str]:
-        """Itinatama sa ERP ang address / birth place na pinili ng encoder sa site."""
+    def correct_profile(self, rec: Record, fields: dict, resync_nbi: bool = False) -> tuple[bool, str]:
+        """Itinatama sa ERP ang address / birth place na pinili ng encoder sa site, o ang mga na-edit sa panel.
+        resync_nbi: ibabalik sa PENDING ang NBI (kung hindi pa bayad) para ma-re-encode din gamit ang bagong details."""
         try:
+            prof = dict(fields)
+            if resync_nbi:
+                prof["resyncNbi"] = True
             http_json("POST", f"{self.base}/api/pnp-runner/profile-correction", self.token,
-                      {"id": rec.data.get("_erp_id"), "runnerId": self.runner_id, "profile": fields})
+                      {"id": rec.data.get("_erp_id"), "runnerId": self.runner_id, "profile": prof})
             return True, ""
         except Exception as e:
             return False, str(e)
@@ -947,7 +988,8 @@ class Encoder:
             style = "background:#FFF2CC;" if hi else ""
             rows.append(f'<tr style="{style}"><td style="color:#555;padding:2px 6px 2px 0;vertical-align:top">{esc(k)}</td>'
                         f'<td style="font-weight:bold">{esc(v) or "<i style=color:#999>(blangko)</i>"}{mark}</td></tr>')
-        return (f'<div style="margin-bottom:6px">Row {rec.row} · {esc(rec.get("Email"))}</div>'
+        return (f'<div style="font-size:16px;font-weight:bold;color:#1F3864;margin-bottom:2px">{esc(client_name(rec))}</div>'
+                f'<div style="margin-bottom:6px">Row {rec.row} · {esc(rec.get("Email"))}</div>'
                 f'{note}<table style="border-collapse:collapse;font-size:13px">{"".join(rows)}</table>')
 
     # ---------- field helpers ----------
@@ -1455,7 +1497,7 @@ class Encoder:
         if unresolved:
             unresolved_html = ('<div style="background:#FDE7E9;padding:8px;border-radius:6px;margin-bottom:6px;color:#8A1C1C">'
                                '<b>Hindi mapalitan ng program ang mga ito.</b> Itama mismo sa site bago pindutin ang SAVE PROFILE, '
-                               'o pindutin ang WRONG DATA at itama sa ERP:<br>'
+                               'o pindutin ang EDIT at itama sa panel:<br>'
                                + "<br>".join(f"{esc(l)}: nasa site <b>{esc(g)}</b>, sa ERP <b>{esc(e)}</b>" for l, g, e in unresolved)
                                + '</div>')
             diff_html = unresolved_html + diff_html
@@ -1474,38 +1516,70 @@ class Encoder:
                        "Weight (kg)", "Complexion", "Blood Type", "Religion", "Educational Attainment",
                        "Occupation", "Father's Given Name", "Father's Surname", "Mother's Given Name",
                        "Mother's Surname", "Spouse Given Name", "Spouse Surname"]
-            cp_html = self.summary_html(rec, cp_keys, note=ftjs_note + diff_html + (
-                '<div style="background:#FFF2CC;padding:8px;border-radius:6px;margin-bottom:6px">'
-                '<b>CHECKPOINT: PROFILE</b><br>'
-                + ('May record na sa pnpclearance.ph; <b>in-update ng program gamit ang bagong detalye galing ERP</b>. '
-                   if has_record else 'Napunan na at nasuri ng program ang form. ')
-                + 'Tingnan ang form sa site. Kung tama, pindutin ang <b>SAVE PROFILE</b>; '
-                'tuloy-tuloy na ang program hanggang sa pagpili ng schedule.<br>'
-                'Puwede mo ring itama mismo sa site bago pindutin.</div>'))
+            def checkpoint_html(edited_note: str = "") -> str:
+                return self.summary_html(rec, cp_keys, note=ftjs_note + diff_html + edited_note + (
+                    '<div style="background:#FFF2CC;padding:5px 8px;border-radius:6px;margin-bottom:6px">'
+                    '<b>CHECKPOINT: PROFILE</b></div>'))
             title = ("Piliin sa site ang address / birth place" if site_fix
                      else "May record na — HINDI TUGMA sa ERP" if (diffs or unresolved)
                      else "May record na — in-update, suriin bago i-save" if has_record
                      else "Profile — suriin bago i-save")
-            cp_buttons = [{"id": "save", "label": "SAVE PROFILE", "color": "#1a7f37"},
-                          {"id": "reject", "label": "WRONG DATA (don't save)", "color": "#C00000"},
-                          {"id": "stop", "label": "STOP ALL", "color": "#595959"}]
-            if not getattr(self, "_reencoded", False):
-                # Laging nakikita (hiling ni Christian 2026-12-02): alternate email + RE-ENCODE (bagong account gamit ang
-                # buong data ng client galing ERP). Nakatago lang pagkatapos mismo ng isang RE-ENCODE.
-                suggestion = alt_email_for(rec.get("Email"), rec.birthdate) or ""
-                cp_html += ('<div style="background:#EDE7F6;padding:8px;border-radius:6px;margin-top:6px">'
-                            '<b>Alternate email</b> (hal. mali ang spelling ng lumang account): ilagay ang email at pindutin '
-                            'ang <b>RE-ENCODE (new account)</b>. Gagawa ng bagong account sa pnpclearance.ph at ie-encode '
-                            'ulit ang <b>buong data ng client</b> galing ERP; ise-save sa ERP ang email.<br>'
-                            f'<input id="pnp-alt-email" value="{esc(suggestion)}" '
-                            'style="width:100%;margin-top:4px;padding:6px;border:1px solid #7E57C2;border-radius:6px;'
-                            'font-family:monospace" onclick="event.stopPropagation()"></div>')
-                cp_buttons.insert(2, {"id": "reencode", "label": "RE-ENCODE (new account)", "color": "#5E35B1"})
+            edited = False  # na-edit at na-save sa ERP: RE-ENCODE na lang ang susunod
+            cp_html = checkpoint_html()
             attempt = 0
             while True:
+                reenc_ok = not getattr(self, "_reencoded", False)
+                cp_buttons = ([] if edited else [{"id": "save", "label": "SAVE PROFILE", "color": "#1a7f37"}])
+                cp_buttons.append({"id": "edit", "label": "EDIT", "color": "#E07B00"})
+                if reenc_ok:
+                    cp_buttons.append({"id": "reencode", "label": "RE-ENCODE (new account)", "color": "#5E35B1"})
+                cp_buttons.append({"id": "stop", "label": "STOP ALL", "color": "#595959"})
+                body = cp_html
+                if reenc_ok:
+                    suggestion = alt_email_for(rec.get("Email"), rec.birthdate) or ""
+                    body += ('<div style="margin-top:6px"><b>Alternate email</b> (for RE-ENCODE)'
+                             f'<input id="pnp-alt-email" value="{esc(suggestion)}" '
+                             'style="width:100%;box-sizing:border-box;margin-top:3px;padding:6px;border:1px solid #7E57C2;'
+                             'border-radius:6px;font-family:monospace" onclick="event.stopPropagation()"></div>')
                 a = self.wait_for(page, lambda: False, f"profcp{rec.row}" + (f"-{attempt}" if attempt else ""),
-                                  title, cp_html, cp_buttons)
+                                  title, body, cp_buttons)
                 attempt += 1
+                if a == "edit":
+                    # EDIT -> nagiging SAVE: ang mga detalye ay inieedit dito mismo sa panel
+                    sv = [{"id": "saveedit", "label": "SAVE", "color": "#1a7f37"},
+                          {"id": "canceledit", "label": "CANCEL", "color": "#595959"}]
+                    ea = self.wait_for(page, lambda: False, f"profedit{rec.row}-{attempt}",
+                                       "Edit details — " + client_name(rec),
+                                       edit_form_html(rec), sv)
+                    attempt += 1
+                    if ea == "saveedit":
+                        vals = page.evaluate(READ_EDITS_JS) or {}
+                        fields = {}
+                        for label, key in EDIT_FIELDS:
+                            if label not in vals:
+                                continue
+                            nv = (vals[label] or "").strip()
+                            if nv == (rec.get(label) or "").strip():
+                                continue
+                            fields[key] = (nv.upper() in ("YES", "TRUE", "Y", "1")) if key == "firstTimeJobSeeker" else nv
+                        if fields:
+                            fix = getattr(self.book, "correct_profile", None)
+                            ok, msg = fix(rec, fields, resync_nbi=True) if fix else (False, "walang suporta ang ERP")
+                            if ok:
+                                by_key = {k: l for l, k in EDIT_FIELDS}
+                                for k, v in fields.items():
+                                    rec.data[by_key[k]] = ("YES" if v else "NO") if k == "firstTimeJobSeeker" else v
+                                edited = True
+                                self.log(rec, "Edit", "na-merge sa ERP",
+                                         ", ".join(by_key[k] for k in fields)[:200])
+                                cp_html = checkpoint_html(
+                                    '<div style="background:#E2EFDA;padding:5px 8px;border-radius:6px;margin-bottom:6px">'
+                                    '<b>Saved to ERP.</b> Press <b>RE-ENCODE</b> to encode the new details.</div>')
+                            else:
+                                cp_html = checkpoint_html(
+                                    '<div style="background:#FDE7E9;padding:5px 8px;border-radius:6px;margin-bottom:6px;'
+                                    f'color:#8A1C1C"><b>Hindi na-save sa ERP:</b> {esc(msg)[:160]}</div>')
+                    continue
                 if a != "reencode":
                     break
                 new_email = (page.evaluate("() => (document.getElementById('pnp-alt-email') || {}).value || ''")
@@ -1521,7 +1595,7 @@ class Encoder:
                 return self.profile(page, rec)
             if a == "stop":
                 raise StopAll()
-            if a == "reject":
+            if a == "reject":  # wala nang button sa panel; ginagamit na lang ng mga test / lumang flow
                 raise Rejected("Profile")
             self.log(rec, "Profile checkpoint", "Inaprubahan ng encoder")
             if site_fix:
@@ -1609,7 +1683,7 @@ class Encoder:
         return ('<div style="background:#FCE4D6;padding:8px;border-radius:6px;margin-bottom:6px">'
                 '<b>MAY RECORD NA sa pnpclearance.ph — HINDI TUGMA sa ERP</b><br>'
                 'Papalitan ng galing ERP kapag pinindot ang SAVE PROFILE. Kung ang dati ang tama, '
-                'pindutin ang WRONG DATA at itama muna sa ERP.'
+                'pindutin ang EDIT at itama muna.'
                 '<table style="width:100%;border-collapse:collapse;margin-top:4px;font-size:12px">'
                 '<tr style="background:#f4cbb3"><th align=left>Field</th><th align=left>Dati (site)</th>'
                 f'<th align=left>Bago (ERP)</th></tr>{rows}</table></div>')
