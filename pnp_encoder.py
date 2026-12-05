@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.4.5"
+VERSION = "2026.12.4.6"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -788,6 +788,25 @@ SET_INPUT_JS = r"""
 }
 """
 
+# Email at password sa isang tawag lang (walang paghihintay ng bawat field). Native setter para tanggapin ng React/Vue.
+FILL_CREDS_JS = r"""
+(pairs) => {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  const out = [];
+  for (const [sel, value] of pairs) {
+    const el = document.querySelector(sel);
+    if (!el) { out.push(null); continue; }
+    if (el.disabled) el.disabled = false;
+    setter.call(el, value);
+    el.dispatchEvent(new Event('input', {bubbles:true}));
+    el.dispatchEvent(new Event('change', {bubbles:true}));
+    el.dispatchEvent(new Event('blur', {bubbles:true}));
+    out.push(el.value);
+  }
+  return out;
+}
+"""
+
 CAL_EVENTS_JS = r"""
 () => [...document.querySelectorAll('.calendarapp-content .fc-event')].map((e, i) => {
   const td = e.closest('[data-date]');
@@ -1070,12 +1089,26 @@ class Encoder:
     # ==================================================================
     # STEP 1: Registration
     # ==================================================================
+    def fill_creds(self, page, rec: Record):
+        """Email, password at confirm password: isang tawag sa browser (mabilis). Sinusuri ang laman pagkatapos;
+        kapag may hindi tumama, ang dating mabagal na pag-fill ang gagamitin."""
+        pairs = [["input[name=email]", rec.get("Email")],
+                 ["input[name=password]", rec.get("Password")],
+                 ["input[name=confirm_password]", rec.get("Password")]]
+        try:
+            got = page.evaluate(FILL_CREDS_JS, pairs)
+            ok = all(g == v for g, (_, v) in zip(got, pairs))
+        except Exception:
+            ok = False
+        if not ok:
+            for sel, v in pairs:
+                self.fill(page, sel, v)
+        self.log(rec, "Reg: email/password", "OK" if ok else "mabagal na paraan")
+
     def register(self, page, rec: Record):
         page.goto(f"{BASE}/register", wait_until="domcontentloaded")
         page.wait_for_selector("input[name=email]")
-        self.fill(page, "input[name=email]", rec.get("Email"))
-        self.fill(page, "input[name=password]", rec.get("Password"))
-        self.fill(page, "input[name=confirm_password]", rec.get("Password"))
+        self.fill_creds(page, rec)
         self.fill(page, "input[name=firstname]", rec.get("Given Name").upper())
         self.fill(page, "input[name=middlename]", rec.get("Middle Name").upper())
         self.fill(page, "input[name=surname]", rec.get("Surname").upper())

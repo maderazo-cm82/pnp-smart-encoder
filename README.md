@@ -41,7 +41,7 @@ python tests/test_keepopen.py    # error panel (may sinadyang error)
 Kapag wala sa config.json ang mga ito, ang default ang gamit (hindi kailangang baguhin ang mga PC).
 
 - `nbi_pace_ms` (default 500; 0 = pinakamabilis): hintay (ms) bawat galaw sa NBI browser.
-- `nbi_type_delay_ms` (default 80): hintay (ms) bawat letra kapag nagta-type sa NBI form.
+- `nbi_type_delay_ms` (default 67): hintay (ms) bawat letra kapag nagta-type sa NBI form.
 - `nbi_field_gap_ms` (default 500): hintay sa pagitan ng mga field (mas matagal pagkatapos ng Gender, Civil Status at Birth Date).
 - `nbi_profile_checkpoint` (default true): titigil bago pindutin ang SAVE INFORMATION; ang encoder ang pipindot ng **SAVE** sa panel.
 - `nbi_payment_checkpoint` (default false): titigil bago ang GCash + Proceed; **CONTINUE TO PAYMENT** para tumuloy.

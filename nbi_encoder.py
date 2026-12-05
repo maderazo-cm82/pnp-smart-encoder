@@ -253,10 +253,10 @@ def _cfg_bool(cfg: dict, key: str, default: bool) -> bool:
 
 
 def nbi_options(cfg: dict) -> dict:
-    """Bilis at pause ng NBI (config). Default: mas mabagal kaysa NPC (pace 500, type 80, gap 500)."""
+    """Bilis at pause ng NBI (config). Default: mas mabagal kaysa NPC (pace 500, type 67, gap 500)."""
     return {
         "slow_mo": _cfg_int(cfg, "nbi_pace_ms", 500),
-        "type_delay_ms": _cfg_int(cfg, "nbi_type_delay_ms", 80),
+        "type_delay_ms": _cfg_int(cfg, "nbi_type_delay_ms", 67),
         "field_gap_ms": _cfg_int(cfg, "nbi_field_gap_ms", 500),
         "profile_checkpoint": _cfg_bool(cfg, "nbi_profile_checkpoint", True),
         "payment_checkpoint": _cfg_bool(cfg, "nbi_payment_checkpoint", False),
@@ -293,7 +293,7 @@ class Nbi:
         self.page = page
         self.log = log
         o = opts or {}
-        self.type_delay_ms = max(0, int(o.get("type_delay_ms", 80)))
+        self.type_delay_ms = max(0, int(o.get("type_delay_ms", 67)))
         self.field_gap_ms = max(0, int(o.get("field_gap_ms", 500)))
         self.profile_checkpoint = bool(o.get("profile_checkpoint", True))
         self.payment_checkpoint = bool(o.get("payment_checkpoint", False))

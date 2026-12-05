@@ -20,7 +20,7 @@
   "open_erp_window": true,
   "max_parallel": 3,
   "nbi_pace_ms": 500,
-  "nbi_type_delay_ms": 80,
+  "nbi_type_delay_ms": 67,
   "nbi_field_gap_ms": 500,
   "nbi_profile_checkpoint": true,
   "nbi_payment_checkpoint": false
