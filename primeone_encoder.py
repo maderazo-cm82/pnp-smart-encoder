@@ -19,7 +19,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from pnp_encoder import PANEL_JS, PANEL_LOGO, VERSION, esc, http_json, load_config, self_update
+import captcha_watch
+from pnp_encoder import PANEL_JS, PANEL_LOGO, VERSION, esc, http_json, load_config, self_update, with_sandbox
 
 SITE = "https://primeone.com.ph"
 POLL_SECONDS = 4
@@ -179,6 +180,7 @@ class PrimeOne:
     def __init__(self, page, log):
         self.page = page
         self.log = log
+        self.captcha = captcha_watch.Watch(log=lambda m: self.log(m))  # alerto lang; ang encoder ang sumasagot
 
     # ---- panel ----
     def panel(self, key, title, html, buttons):
@@ -192,7 +194,11 @@ class PrimeOne:
         while True:
             if self.page.is_closed():
                 raise StopAll("Isinara ang browser")
-            self.panel(key, title, html, buttons)
+            cap = self.captcha.poll(self.page)  # CAPTCHA: tunog + window sa harap + pulang bahagi sa panel
+            if cap:
+                self.panel(f"{key}-captcha", title, captcha_watch.banner_html(cap) + html, buttons)
+            else:
+                self.panel(key, title, html, buttons)
             try:
                 a = self.page.evaluate("() => { const a = window.__pnpAction || null; window.__pnpAction = null; return a; }")
             except Exception:
@@ -509,7 +515,7 @@ def launch(pw, here: Path):
             kw = {"headless": False, "no_viewport": True}
             if channel:
                 kw["channel"] = channel
-            ctx = pw.chromium.launch_persistent_context(str(here / "primeone-profile"), **kw)
+            ctx = with_sandbox(pw.chromium.launch_persistent_context, str(here / "primeone-profile"), **kw)
             ctx.on("page", lambda pg: pg.on("dialog", lambda d: None))
             return ctx
         except Exception as e:

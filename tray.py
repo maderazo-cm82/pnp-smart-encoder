@@ -26,8 +26,43 @@ def _console():
         return None
 
 
-def _show(visible: bool):
+# Windows 11: kapag Windows Terminal ang default, ang GetConsoleWindow() ay "pseudo" window lang (ConPTY).
+# Ang ShowWindow roon ay nagmi-minimize lang, kaya NANANATILI sa taskbar. Ang tunay na window ay ang may-ari
+# nito (GA_ROOTOWNER, klase CASCADIA_HOSTING_WINDOW_CLASS): iyon ang itinatago/ipinapakita.
+WT_CLASS = "CASCADIA_HOSTING_WINDOW_CLASS"
+
+
+def _window_class(hwnd) -> str:
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(256)
+        ctypes.windll.user32.GetClassNameW(hwnd, buf, 256)
+        return buf.value
+    except Exception:
+        return ""
+
+
+def _target_window():
+    """Ang window na makikita sa taskbar: ang console (conhost) o ang Windows Terminal na may-ari nito."""
     hwnd = _console()
+    if not hwnd:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        user32.GetAncestor.restype = wintypes.HWND
+        user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+        root = user32.GetAncestor(hwnd, 3)  # GA_ROOTOWNER
+        if root and root != hwnd and _window_class(root) == WT_CLASS:
+            return root
+    except Exception:
+        pass
+    return hwnd
+
+
+def _show(visible: bool):
+    hwnd = _target_window()
     if not hwnd:
         return
     try:

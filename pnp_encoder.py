@@ -22,8 +22,10 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import captcha_watch
+
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.5.4"
+VERSION = "2026.12.5.15"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -56,6 +58,7 @@ SLOT_LABEL = {"AM": "8:00 AM to 12:00 PM", "PM": "1:00 PM to 5:00 PM"}
 
 # Sabay-sabay na encode (isang Chromium window bawat applicant): STOP sa isang window = STOP sa lahat
 STOP_EVENT = threading.Event()
+CAPTCHA_ALERT = True  # config "captcha_alert": huminto + alerto kapag may CAPTCHA (encoder ang sasagot)
 RUN_STATE = {"busy": 0, "takeover": False}  # busy: ilang applicant ang bukas; takeover: pinalitan ng bagong bukas
 LOG_LOCK = threading.Lock()
 
@@ -66,6 +69,11 @@ class StopAll(Exception):
 
 class Rejected(Exception):
     """Ni-reject ng encoder ang record sa isang approval."""
+
+
+class NeedsStaff(Exception):
+    """Background (QR auto-encode): kailangan ng tao (CAPTCHA, may account na, hindi tugma, atbp.).
+    Hindi naghihintay ang background window: ERROR sa ERP, at ang staff ang tatapos."""
 
 
 class EmailExists(Exception):
@@ -462,6 +470,12 @@ def _select_html(label: str, options: list[str], cur: str, onchange: str = "") -
             + "".join(opts) + "</select>")
 
 
+# Malaking SAVE PROFILE sa checkpoint panel (nasa body, sa ibabaw ng alternate email; buong lapad gaya ng STOP ALL)
+SAVE_PROFILE_BTN = ('<button data-act="save" style="display:block;width:100%;box-sizing:border-box;margin-top:8px;'
+                    'padding:14px 8px;border:0;border-radius:6px;background:#1a7f37;color:#fff;font-weight:bold;'
+                    'font-size:17px;cursor:pointer">SAVE PROFILE</button>')
+
+
 def edit_form_html(rec, options: dict | None = None) -> str:
     lists = (options or {}).get("lists") or {}
     addr = (options or {}).get("address") or {}
@@ -625,6 +639,7 @@ def profile_to_row(item: dict, password: str) -> dict:
         "Remarks / Error": r.get("remarks") or "",
         "_erp_id": item.get("id"),
         "_approved_at": r.get("approvedAt") or "",
+        "_stop_after": item.get("stopAfter") or "",
     }
 
 
@@ -683,6 +698,47 @@ class ErpStore:
 
     machine_id = ""
     conflict = False
+    background_supported: bool | None = None
+
+    def background_record(self, exclude: list | None = None) -> "Record | None":
+        """QR auto-encode: isang customer mula sa Clearance QR form (claim na may background:true).
+        Ang ERP lang ang nagpapasya kung naka-ON (oras, limit bawat araw). Kapag luma ang ERP at bumalik
+        ang karaniwang applicant (walang stopAfter), ibinabalik agad at pinapatay ang background slot."""
+        if self.background_supported is False or not self.claim_supported:
+            return None
+        try:
+            data = http_json("POST", f"{self.base}/api/pnp-runner/claim", self.token, {
+                "runnerId": self.runner_id, "machineId": self.machine_id, "erpUser": self.erp_user,
+                "branch": self.branch, "days": 7, "background": True, "excludeIds": list(exclude or [])})
+        except Exception as e:
+            print("[background] Hindi makakuha ng QR customer (susubukan ulit):", str(e)[:160])
+            return None
+        item = (data or {}).get("item")
+        if not item:
+            return None
+        self._row += 1
+        rec = Record(self._row, profile_to_row(item, self.password))
+        if rec.data.get("_stop_after") != "PROFILE_SAVED":
+            self.release(rec)
+            self.background_supported = False
+            print("[background] Luma pa ang ERP (walang QR auto-encode). Naka-off ang background slot.")
+            return None
+        self.background_supported = True
+        return rec
+
+    def session_start(self) -> int:
+        """Pagbukas ng Smart Encoder: ang mga naiwang naka-approve na PENDING para sa PC na ito ay ibinabalik ng ERP
+        sa "Approve" sa Encoders Hub (hindi kusang ie-encode). Ibinabalik ang bilang."""
+        try:
+            r = http_json("POST", f"{self.base}/api/pnp-runner/session-start", self.token,
+                          {"runnerId": self.runner_id, "machineId": self.machine_id})
+            n = int((r or {}).get("held") or 0)
+            if n:
+                print(f"[i] {n} applicant ang naghihintay ng Approve sa Encoders Hub (hindi kusang ie-encode).")
+            return n
+        except Exception as e:
+            print(f"[!] Hindi masuri ang mga naiwang naka-approve sa ERP: {e}")
+            return 0
 
     def heartbeat(self, encoder: str = "", busy: bool = False) -> bool:
         """Ipinapaalam sa ERP na online ang PC na ito (para mapili sa POS).
@@ -748,14 +804,15 @@ class ErpStore:
 
     def correct_profile(self, rec: Record, fields: dict, resync_nbi: bool = False) -> tuple[bool, str]:
         """Itinatama sa ERP ang address / birth place na pinili ng encoder sa site, o ang mga na-edit sa panel.
-        resync_nbi: ibabalik sa PENDING ang NBI (kung hindi pa bayad) para ma-re-encode din gamit ang bagong details."""
+        resync_nbi: kapag may NBI na hindi pa bayad, ihihinto ito ng ERP (NBI: Edited) at hindi kusang ie-encode;
+        pipindutin ang Encode sa Encoders Queue and Payment sa POS. Ibinabalik ang "NBI_HELD" kapag nangyari ito."""
         try:
             prof = dict(fields)
             if resync_nbi:
                 prof["resyncNbi"] = True
-            http_json("POST", f"{self.base}/api/pnp-runner/profile-correction", self.token,
-                      {"id": rec.data.get("_erp_id"), "runnerId": self.runner_id, "profile": prof})
-            return True, ""
+            r = http_json("POST", f"{self.base}/api/pnp-runner/profile-correction", self.token,
+                          {"id": rec.data.get("_erp_id"), "runnerId": self.runner_id, "profile": prof})
+            return True, ("NBI_HELD" if isinstance(r, dict) and r.get("nbiHeld") else "")
         except Exception as e:
             return False, str(e)
 
@@ -891,13 +948,31 @@ PANEL_JS = r"""
     + 'box-shadow:0 6px 24px rgba(0,0,0,.35);font:14px Arial,sans-serif;color:#111;';
   // Makitid na window (hal. kalahati ng screen): paliitin ang panel at maglaan ng
   // espasyo sa kanan para HINDI matakpan ng panel ang mga button ng site.
+  // Naililipat ang panel (i-drag ang asul na header). Naaalala ang puwesto kahit magpalit ng page sa site;
+  // double-click sa header = balik sa dating puwesto (kanan sa itaas).
+  let saved = null;
+  try { saved = JSON.parse(sessionStorage.getItem('pnpPanelPos') || 'null'); } catch (e) {}
+  const de = document.documentElement;
+  const reserve = (on) => {
+    if (on) {
+      de.style.setProperty('padding-right', '316px', 'important');
+      de.style.setProperty('box-sizing', 'border-box', 'important');
+    } else {
+      de.style.removeProperty('padding-right');
+    }
+  };
   if (window.innerWidth < 1400) {
     p.style.width = '300px'; p.style.right = '6px'; p.style.top = '6px';
     p.style.fontSize = '13px';
-    const de = document.documentElement;
-    de.style.setProperty('padding-right', '316px', 'important');
-    de.style.setProperty('box-sizing', 'border-box', 'important');
+    reserve(!saved);
   }
+  const place = (x, y) => {
+    const w = p.offsetWidth || 300, maxX = Math.max(0, window.innerWidth - w);
+    const maxY = Math.max(0, window.innerHeight - 40);
+    p.style.left = Math.min(Math.max(0, x), maxX) + 'px';
+    p.style.top = Math.min(Math.max(0, y), maxY) + 'px';
+    p.style.right = 'auto';
+  };
   const head = document.createElement('div');
   head.style.cssText = 'background:#1F3864;color:#fff;padding:10px 12px;font-weight:bold;font-size:15px;cursor:move;'
     + 'display:flex;align-items:center;gap:8px';
@@ -907,6 +982,7 @@ PANEL_JS = r"""
     img.style.cssText = 'width:26px;height:26px;flex:none;border-radius:4px;background:#fff';
     head.appendChild(img);
   }
+  head.title = 'I-drag para ilipat ang panel. Double-click para ibalik sa kanan.';
   const ttl = document.createElement('span');
   ttl.style.cssText = 'flex:1';
   ttl.textContent = args.title;
@@ -920,6 +996,7 @@ PANEL_JS = r"""
     const el = document.createElement('button');
     el.textContent = b.label;
     el.style.cssText = 'flex:1;padding:9px 8px;border:0;border-radius:6px;color:#fff;font-weight:bold;cursor:pointer;background:' + b.color;
+    if (b.id === 'stop') el.style.flexBasis = '100%';  // STOP ALL: sariling hilera, buong lapad
     el.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); window.__pnpAction = b.id; el.textContent = '...'; };
     btns.appendChild(el);
   }
@@ -928,8 +1005,34 @@ PANEL_JS = r"""
   min.style.cssText = 'float:right;background:transparent;color:#fff;border:0;font-size:18px;cursor:pointer;margin-top:-3px';
   min.onclick = (ev) => { ev.stopPropagation(); body.style.display = body.style.display === 'none' ? '' : 'none'; };
   head.appendChild(min);
+  // Mga button sa loob ng body (hal. malaking SAVE PROFILE sa ibabaw ng alternate email)
+  body.querySelectorAll('[data-act]').forEach((el) => {
+    el.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); window.__pnpAction = el.dataset.act; el.textContent = '...'; };
+  });
+  head.onmousedown = (ev) => {
+    if (ev.button !== 0 || ev.target === min) return;
+    ev.preventDefault();
+    const r = p.getBoundingClientRect(), dx = ev.clientX - r.left, dy = ev.clientY - r.top;
+    reserve(false);
+    const move = (e) => place(e.clientX - dx, e.clientY - dy);
+    const up = () => {
+      document.removeEventListener('mousemove', move, true);
+      document.removeEventListener('mouseup', up, true);
+      try { sessionStorage.setItem('pnpPanelPos', JSON.stringify({ x: parseInt(p.style.left, 10), y: parseInt(p.style.top, 10) })); } catch (e) {}
+    };
+    document.addEventListener('mousemove', move, true);
+    document.addEventListener('mouseup', up, true);
+  };
+  head.ondblclick = (ev) => {
+    if (ev.target === min) return;
+    try { sessionStorage.removeItem('pnpPanelPos'); } catch (e) {}
+    p.style.left = 'auto'; p.style.right = window.innerWidth < 1400 ? '6px' : '12px';
+    p.style.top = window.innerWidth < 1400 ? '6px' : '12px';
+    if (window.innerWidth < 1400) reserve(true);
+  };
   p.append(head, body, btns);
   document.documentElement.appendChild(p);
+  if (saved) place(saved.x, saved.y);
   return true;
 }
 """
@@ -1018,6 +1121,97 @@ FILL_CREDS_JS = r"""
 }
 """
 
+# Registration form sa isang tawag lang (bawat galaw ng Playwright ay may pace_ms na 300 ms, kaya mabagal kapag
+# isa-isa): pangalan, qualifier, sex at birthday. Ibinabalik ang laman para masuri; kapag may mali, ang dating paraan.
+FILL_REG_JS = r"""
+(a) => {
+  const n = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  const out = {};
+  for (const [sel, v] of a.inputs) {
+    const el = document.querySelector(sel);
+    if (!el) { out[sel] = null; continue; }
+    if (v === '') { out[sel] = el.value; continue; }
+    setter.call(el, v);
+    for (const t of ['input', 'change', 'blur']) el.dispatchEvent(new Event(t, {bubbles:true}));
+    out[sel] = el.value;
+  }
+  for (const [sel, text] of a.selects) {
+    const el = document.querySelector(sel);
+    if (!el) { out[sel] = null; continue; }
+    if (!text) { out[sel] = ''; continue; }
+    const o = [...el.options].find(o => n(o.text) === n(text)) || [...el.options].find(o => n(o.value) === n(text));
+    if (!o) { out[sel] = null; continue; }
+    if (window.jQuery) jQuery(el).val(o.value).trigger('change');
+    else { el.value = o.value; el.dispatchEvent(new Event('change', {bubbles:true})); }
+    out[sel] = o.text;
+  }
+  const bd = document.querySelector('input[name=birthday]');
+  if (bd) {
+    if (window.jQuery) {
+      const dp = jQuery(bd).data('daterangepicker');
+      if (dp && window.moment) { const m = window.moment(a.iso, 'YYYY-MM-DD'); dp.setStartDate(m); dp.setEndDate(m); }
+    }
+    setter.call(bd, a.shown);
+    for (const t of ['input', 'change']) bd.dispatchEvent(new Event(t, {bubbles:true}));
+    if (window.jQuery) { jQuery(bd).trigger('change'); jQuery(bd).trigger('blur'); }
+    out.birthday = bd.value;
+  }
+  return out;
+}
+"""
+
+# Terms & Conditions (8 checkbox sa 4 na hakbang) sa isang tawag: parehong hakbang ng accept_terms, sa loob ng browser.
+ACCEPT_TERMS_JS = r"""
+async () => {
+  // Terms & Conditions: 8 checkbox sa wizard. Hinihintay munang lumabas ang Terms window (may fade sa site),
+  // at "tapos" lang kapag lahat ng term_con[] ay naka-check at naka-check ang Agree.
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const vis = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'
+                    && getComputedStyle(el).opacity !== '0';
+  const boxes = () => [...document.querySelectorAll("input[name='term_con[]']")];
+  const links = sel => [...document.querySelectorAll(sel)].filter(vis);
+  const agree = document.querySelector('input[name=agree]');
+  const state = () => { const b = boxes(); return {total: b.length, checked: b.filter(x => x.checked).length,
+                                                   agree: !!(agree && agree.checked)}; };
+  const done = () => { const s = state(); return s.total >= 8 && s.checked === s.total && s.agree; };
+  const modalUp = () => boxes().some(vis) || links("a[href='#next'], a[href='#finish']").length > 0;
+  const waitFor = async (fn, ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (fn()) return true; await sleep(100); } return !!fn(); };
+  if (!agree) return {ok: false, why: 'walang Agree', ...state()};
+  if (done()) return {ok: true, ...state()};
+  if (!modalUp()) {
+    agree.click();
+    if (!await waitFor(modalUp, 5000)) return {ok: false, why: 'hindi lumabas ang Terms window', ...state()};
+  }
+  for (let i = 0; i < 12; i++) {
+    await sleep(150);
+    for (const b of boxes()) {
+      if (vis(b) && !b.checked) b.click();
+      if (vis(b) && !b.checked) { b.checked = true; b.dispatchEvent(new Event('change', {bubbles: true})); }
+    }
+    const s = state();
+    const fin = links("a[href='#finish']")[0];
+    if (fin && s.total >= 8 && s.checked === s.total) {
+      fin.click();
+      await waitFor(() => !modalUp() && agree.checked, 3000);
+      break;
+    }
+    const nxt = links("a[href='#next']")[0];
+    if (nxt) {
+      const before = boxes().filter(vis);
+      nxt.click();
+      // hintayin ang susunod na hakbang (ibang checkbox na ang nakikita, o lumabas na ang Agree/finish)
+      await waitFor(() => { const now = boxes().filter(vis);
+        return links("a[href='#finish']").length > 0 || now.some(x => !before.includes(x)); }, 2000);
+    } else if (!fin) {
+      await sleep(250);
+    }
+  }
+  await sleep(150);
+  return {ok: done(), ...state()};
+}
+"""
+
 CAL_EVENTS_JS = r"""
 () => [...document.querySelectorAll('.calendarapp-content .fc-event')].map((e, i) => {
   const td = e.closest('[data-date]');
@@ -1074,6 +1268,44 @@ class Encoder:
         log_dir.mkdir(exist_ok=True)
         self.log_path = log_dir / f"encode_log_{datetime.now(PH_TZ):%Y%m%d}.csv"
         self.stop_requested = False
+        self._captcha: dict = {}  # id(page) -> captcha_watch.Watch
+        # QR auto-encode sa background: walang pause, walang hinihintay na tao, hihinto pagkatapos ng Profile Saved
+        self.background = False
+
+    def make_background(self):
+        """Background slot: tuloy-tuloy hanggang SAVE PROFILE (walang profile checkpoint), at ang anumang
+        kailangang gawin ng tao ay nagiging ERROR "needs staff" sa ERP (hindi naghihintay)."""
+        self.background = True
+        self.auto = True
+        self.profile_checkpoint = False
+        self.keep_open_on_error = False
+        return self
+
+    # ---------- CAPTCHA (human in the loop: ang encoder ang sumasagot, hindi ang program) ----------
+    def captcha_watch(self, page) -> "captcha_watch.Watch":
+        w = self._captcha.get(id(page))
+        if w is None:
+            w = self._captcha[id(page)] = captcha_watch.Watch(log=lambda m: print(f"[{self.encoder}] {m}"))
+        return w
+
+    def captcha_gate(self, page) -> float:
+        """Kapag may CAPTCHA: HUMINTO, alertuhin ang encoder (tunog, window sa harap, pulang panel), at hintaying
+        siya ang sumagot. Ibinabalik kung ilang segundo naghintay (0 kapag wala)."""
+        if self.background:
+            st = self.captcha_watch(page).poll(page, force=True) if CAPTCHA_ALERT else None
+            if st:
+                raise NeedsStaff("CAPTCHA on the PNP site")
+            return 0.0
+        if not CAPTCHA_ALERT:
+            return 0.0
+
+        def show(st):
+            self.panel(page, "captcha", "CAPTCHA - your turn", captcha_watch.banner_html(st)
+                       + "Nothing else to press here. After the CAPTCHA, the program continues the same step.",
+                       [{"id": "stop", "label": "STOP ALL", "color": "#595959"}])
+
+        keep = (lambda: self.book.heartbeat(self.encoder, busy=True)) if hasattr(self.book, "heartbeat") else None
+        return self.captcha_watch(page).wait(page, show, keep, lambda: self._stop_only(page))
 
     # ---------- logging ----------
     def log(self, rec: Record, step: str, result: str, detail: str = ""):
@@ -1120,6 +1352,13 @@ class Encoder:
 
     def wait_for(self, page, done, key, title, html, buttons, poll=0.5):
         """Hinihintay na matapos ang hakbang (done() == True) o pumindot ang encoder ng button."""
+        if self.background:
+            try:
+                if done():
+                    return "done"
+            except Exception:
+                pass
+            raise NeedsStaff(re.sub(r"<[^>]+>", "", str(title))[:120] or "staff action needed")
         last_hb = time.time()
         while True:
             if hasattr(self.book, "heartbeat") and time.time() - last_hb > 30:
@@ -1129,7 +1368,11 @@ class Encoder:
                 raise StopAll("STOP (pinindot sa isang window)")
             if page.is_closed():
                 raise StopAll("Isinara ang browser")
-            self.panel(page, key, title, html, buttons)
+            cap = self.captcha_watch(page).poll(page) if CAPTCHA_ALERT else None
+            if cap:  # CAPTCHA habang hinihintay ang encoder: alerto + pulang bahagi sa panel (hindi humihinto)
+                self.panel(page, f"{key}-captcha", title, captcha_watch.banner_html(cap) + html, buttons)
+            else:
+                self.panel(page, key, title, html, buttons)
             a = self.take_action(page)
             if a == "stop":
                 STOP_EVENT.set()
@@ -1215,8 +1458,9 @@ class Encoder:
                 'kaya ang program na ang magki-click ng lahat.</div>')
         self.panel(page, f"auto{rec.row}{step}", "PNP Auto Encoder — AUTO", html,
                    [{"id": "stop", "label": "STOP ALL", "color": "#595959"}])
+        self.captcha_gate(page)  # bago ang bawat hakbang: may CAPTCHA ba?
 
-    def check_stop(self, page):
+    def _stop_only(self, page):
         if STOP_EVENT.is_set():
             raise StopAll("STOP (pinindot sa isang window)")
         if page.is_closed():
@@ -1224,7 +1468,14 @@ class Encoder:
         if self.take_action(page) == "stop":
             STOP_EVENT.set()
             raise StopAll("Pinindot ang STOP")
+
+    def check_stop(self, page) -> float:
+        """STOP? + CAPTCHA (humihinto hanggang masagot ng encoder). Ibinabalik ang segundong naghintay sa CAPTCHA,
+        para idagdag sa timeout ng hakbang."""
+        self._stop_only(page)
+        waited = self.captcha_gate(page)
         dismiss_success_ok(page)  # "Success ... OK" ng site: kusa nang pinipindot
+        return waited
 
     def page_errors(self, page) -> str:
         try:
@@ -1238,7 +1489,7 @@ class Encoder:
     def wait_until(self, page, cond, timeout: float, what: str):
         end = time.time() + timeout
         while time.time() < end:
-            self.check_stop(page)
+            end += self.check_stop(page)  # hindi kasama sa timeout ang paghihintay sa CAPTCHA
             try:
                 if cond():
                     return True
@@ -1251,7 +1502,7 @@ class Encoder:
     def click_visible(self, page, locators, timeout: float, what: str):
         end = time.time() + timeout
         while time.time() < end:
-            self.check_stop(page)
+            end += self.check_stop(page)  # hindi kasama sa timeout ang paghihintay sa CAPTCHA
             for loc in locators:
                 try:
                     l = loc.first
@@ -1271,14 +1522,26 @@ class Encoder:
     # ==================================================================
     # Terms & Conditions (8 checkbox sa 4 na hakbang) — automatic
     # ==================================================================
+    def terms_state(self, page) -> dict:
+        return page.evaluate("""() => { const b = [...document.querySelectorAll("input[name='term_con[]']")];
+            const a = document.querySelector('input[name=agree]');
+            return {total: b.length, checked: b.filter(x => x.checked).length, agree: !!(a && a.checked),
+                    open: b.some(x => x.getClientRects().length > 0)}; }""")
+
     def accept_terms(self, page) -> bool:
         agree = page.locator("input[name=agree]").first
-        if agree.is_checked():
+        st = self.terms_state(page)
+        if st["agree"] and st["total"] >= 8 and st["checked"] == st["total"]:
             return True
-        try:
-            agree.click(timeout=3000)
-        except Exception:
-            page.evaluate("() => document.querySelector('input[name=agree]').click()")
+        if not st["open"]:
+            try:
+                agree.click(timeout=3000)
+            except Exception:
+                page.evaluate("() => document.querySelector('input[name=agree]').click()")
+            try:  # hintayin ang Terms window (may fade sa site)
+                page.locator("input[name='term_con[]']:visible").first.wait_for(timeout=5000)
+            except Exception:
+                pass
         time.sleep(0.4)
         for _ in range(8):
             # lagyan ng check ang lahat ng nakikitang checkbox sa modal
@@ -1302,7 +1565,8 @@ class Encoder:
             else:
                 break
         time.sleep(0.2)
-        return page.locator("input[name=agree]").first.is_checked()
+        st = self.terms_state(page)
+        return st["agree"] and st["total"] >= 8 and st["checked"] == st["total"]
 
     # ==================================================================
     # STEP 1: Registration
@@ -1323,19 +1587,50 @@ class Encoder:
                 self.fill(page, sel, v)
         self.log(rec, "Reg: email/password", "OK" if ok else "mabagal na paraan")
 
+    def fill_register_fast(self, page, rec: Record) -> bool:
+        """Pangalan, qualifier, sex at birthday sa isang tawag. False kapag may hindi tumama (dating paraan na)."""
+        inputs = [["input[name=firstname]", rec.get("Given Name").upper()],
+                  ["input[name=middlename]", rec.get("Middle Name").upper()],
+                  ["input[name=surname]", rec.get("Surname").upper()]]
+        q = norm_qualifier(rec.get("Qualifier"))
+        selects = [["select[name=qualifier]", q], ["select[name=gender]", rec.get("Sex")]]
+        bd = rec.birthdate
+        try:
+            got = page.evaluate(FILL_REG_JS, {"inputs": inputs, "selects": selects,
+                                              "iso": bd.isoformat(), "shown": bd.strftime("%Y-%m-%d")})
+        except Exception:
+            return False
+        n = lambda v: re.sub(r"\s+", " ", str(v or "")).strip().lower()
+        ok = all(v == "" or got.get(sel) == v for sel, v in inputs)
+        ok = ok and all(not t or n(got.get(sel)) == n(t) for sel, t in selects)
+        return ok and got.get("birthday") == bd.strftime("%Y-%m-%d")
+
     def register(self, page, rec: Record):
         page.goto(f"{BASE}/register", wait_until="domcontentloaded")
         page.wait_for_selector("input[name=email]")
         self.fill_creds(page, rec)
-        self.fill(page, "input[name=firstname]", rec.get("Given Name").upper())
-        self.fill(page, "input[name=middlename]", rec.get("Middle Name").upper())
-        self.fill(page, "input[name=surname]", rec.get("Surname").upper())
-        if norm_qualifier(rec.get("Qualifier")):
-            self.select_text(page, "select[name=qualifier]", norm_qualifier(rec.get("Qualifier")), "Qualifier")
-        self.select_text(page, "select[name=gender]", rec.get("Sex"), "Sex")
-        self.set_birthday(page, rec.birthdate, "%Y-%m-%d")  # hinihingi ng site: yyyy-mm-dd
+        if not self.fill_register_fast(page, rec):
+            self.fill(page, "input[name=firstname]", rec.get("Given Name").upper())
+            self.fill(page, "input[name=middlename]", rec.get("Middle Name").upper())
+            self.fill(page, "input[name=surname]", rec.get("Surname").upper())
+            if norm_qualifier(rec.get("Qualifier")):
+                self.select_text(page, "select[name=qualifier]", norm_qualifier(rec.get("Qualifier")), "Qualifier")
+            self.select_text(page, "select[name=gender]", rec.get("Sex"), "Sex")
+            self.set_birthday(page, rec.birthdate, "%Y-%m-%d")  # hinihingi ng site: yyyy-mm-dd
         page.keyboard.press("Escape")
-        terms_ok = self.accept_terms(page)
+        try:
+            res = page.evaluate(ACCEPT_TERMS_JS) or {}
+        except Exception as e:
+            res = {"why": str(e)[:80]}
+        terms_ok = bool(res.get("ok"))
+        if not terms_ok:
+            terms_ok = self.accept_terms(page)  # dating paraan (isa-isang click)
+        try:
+            st = self.terms_state(page)
+            self.log(rec, "Reg: terms", f"{st['checked']}/{st['total']} checkbox, Agree "
+                     + ("OK" if st["agree"] else "HINDI") + ("" if res.get("ok") else " (dating paraan)"))
+        except Exception:
+            pass
         step1 = ("1. Naka-check na ng app ang Terms (8 checkbox) at Agree.<br>" if terms_ok else
                  '1. <span style="color:#C00000">Hindi ma-check ng app ang Terms.</span> '
                  "Lagyan ng check ang 8 checkbox → <b>Agree</b><br>")
@@ -1433,7 +1728,15 @@ class Encoder:
             try:
                 btn = page.locator(".swal2-confirm:visible, button:has-text('OK'):visible").first
                 if btn.count():
-                    btn.click()
+                    # Maikling timeout: dati ay hanggang 30s ang hinihintay kapag nawala/natakpan ang OK
+                    # habang kini-click (hal. lumipat na sa /signin pagkatapos ng registration).
+                    try:
+                        btn.click(timeout=1500)
+                    except Exception:
+                        try:
+                            btn.evaluate("el => el.click()", timeout=1000)
+                        except Exception:
+                            continue
                     return True
             except Exception:
                 pass
@@ -1644,6 +1947,13 @@ class Encoder:
         has_record = bool(getattr(self, "has_record", False))
         unresolved = self.verify_profile(page, rec, expect, pause_instead=has_record)
 
+        if self.background:
+            if has_record:
+                raise NeedsStaff("Customer already has a PNP account")
+            if unresolved:
+                raise NeedsStaff("Site does not match the ERP: " + ", ".join(l for l, _, _ in unresolved)[:160])
+            if rec.is_ftjs:
+                raise NeedsStaff("First Time Job Seeker: staff must check the barangay certificate")
         # FTJS: ang checkbox ay nagbubukas ng YES/NO — ang encoder ang pipindot ng YES
         ftjs_note = ""
         if rec.is_ftjs and not page.locator("#ftjs").is_checked():
@@ -1684,6 +1994,9 @@ class Encoder:
                          + "<br>".join(f"{esc(f)}: {esc(r)}" for f, r in site_fix)
                          + '<br>Piliin ang tamang laman sa site, tapos pindutin ang <b>SAVE PROFILE</b>. '
                          'Itatama rin ng program ang ERP para hindi na mag-error sa susunod.</div>') + diff_html
+        if self.background and (diffs or site_fix):
+            raise NeedsStaff("Program could not fill: " + ", ".join(
+                [l for l, _, _ in diffs] + [f for f, _ in site_fix])[:160])
         # Laging may pause kapag may record na (kahit naka-off ang profile_checkpoint): ang encoder ang pipili ng I-SAVE
         if self.auto and (self.profile_checkpoint or diffs or has_record or site_fix):
             cp_keys = ["Sex", "Civil Status", "Birth Date", "PWD ID Number", "PWD Category",
@@ -1705,12 +2018,14 @@ class Encoder:
             attempt = 0
             while True:
                 reenc_ok = not getattr(self, "_reencoded", False)
-                cp_buttons = ([] if edited else [{"id": "save", "label": "SAVE PROFILE", "color": "#1a7f37"}])
-                cp_buttons.append({"id": "edit", "label": "EDIT", "color": "#E07B00"})
+                # SAVE PROFILE: malaking button sa ibabaw ng alternate email (kasing haba ng STOP ALL)
+                cp_buttons = [{"id": "edit", "label": "EDIT", "color": "#E07B00"}]
                 if reenc_ok:
                     cp_buttons.append({"id": "reencode", "label": "RE-ENCODE (new account)", "color": "#5E35B1"})
                 cp_buttons.append({"id": "stop", "label": "STOP ALL", "color": "#595959"})
                 body = cp_html
+                if not edited:
+                    body += SAVE_PROFILE_BTN
                 if reenc_ok:
                     suggestion = alt_email_for(rec.get("Email"), rec.birthdate) or ""
                     body += ('<div style="margin-top:6px"><b>Alternate email</b> (for RE-ENCODE)'
@@ -1755,7 +2070,10 @@ class Encoder:
                                          ", ".join(by_key[k] for k in fields)[:200])
                                 cp_html = checkpoint_html(
                                     '<div style="background:#E2EFDA;padding:5px 8px;border-radius:6px;margin-bottom:6px">'
-                                    '<b>Saved to ERP.</b> Press <b>RE-ENCODE</b> to encode the new details.</div>')
+                                    '<b>Saved to ERP.</b> Press <b>RE-ENCODE</b> to encode the new details.'
+                                    + ('<br><b>NBI:</b> hindi kusang ie-encode ulit. Pindutin ang <b>Encode</b> sa '
+                                       'Encoders Queue and Payment sa POS.' if msg == "NBI_HELD" else '')
+                                    + '</div>')
                             else:
                                 cp_html = checkpoint_html(
                                     '<div style="background:#FDE7E9;padding:5px 8px;border-radius:6px;margin-bottom:6px;'
@@ -1961,7 +2279,7 @@ class Encoder:
     RESET_LINK_RE = re.compile(r"change\s+your\s+password|reset\s+(your\s+)?password|click\s+here", re.I)
 
     def reset_password(self, page, rec: Record) -> bool:
-        """Forgot Password ng pnpclearance.ph → email sa all.mail@primadz.com (webmail, catch-all) → sinusuri ang
+        """Forgot Password ng pnpclearance.ph → email sa online@primadz.com (webmail, catch-all) → sinusuri ang
         email at pangalan kung tugma sa ERP → "Click here to change your password" → office password.
         True kapag napalitan. Ang password ay hindi ini-log."""
         import webmail as wm
@@ -1993,7 +2311,7 @@ class Encoder:
             return False
         mail = chg = None
         try:
-            # 2) Webmail (all.mail@primadz.com, office password)
+            # 2) Webmail (online@primadz.com, office password)
             mail = page.context.new_page()
             if not wm.login(mail, pw):
                 self.log(rec, "Webmail", "hindi maka-login", f"{wm.WEBMAIL_USER}: {wm.LAST_ERROR}")
@@ -2471,7 +2789,7 @@ class Encoder:
             self.book.write(rec, **{"Status": "Error", "Remarks / Error": "; ".join(problems)})
             self.log(rec, "Validation", "Error", "; ".join(problems))
             return
-        if LAYOUT["side_by_side"]:
+        if LAYOUT["side_by_side"] and not self.background:
             ctx = browser.new_context(no_viewport=True)  # sumusunod sa laki ng kalahating window
         else:
             ctx = browser.new_context(viewport={"width": 1366, "height": 860})
@@ -2498,6 +2816,9 @@ class Encoder:
                             rec.data["Email"] = regular
                             alt = ""
                     if alt or self.is_registered(page, rec):
+                        if self.background:
+                            raise NeedsStaff("Customer already has a PNP account"
+                                             + (f" (alternate email {alt})" if alt else ""))
                         # Registered na: walang bagong account; ia-update ang profile (laging may pause bago i-save)
                         self.has_record = True
                         self.book.write(rec, **{"Status": "Account Created", "Encoder": self.encoder,
@@ -2512,6 +2833,8 @@ class Encoder:
                             step = "Account Created"
                             self.login(page, rec)
                         except EmailExists as ee:
+                            if self.background:
+                                raise NeedsStaff("Email already has a PNP account")
                             self.handle_email_exists(page, rec, str(ee))
                             step = "Account Created"
                 elif "/signin" in page.url or page.url == "about:blank":
@@ -2519,8 +2842,16 @@ class Encoder:
                 if step == "Account Created":
                     self.profile(page, rec)
                     step = "Profile Saved"
+                if step == "Profile Saved" and self.background:
+                    self.log(rec, "Background", "Profile Saved", "QR auto-encode: the cashier continues")
+                    break
                 if step == "Profile Saved":
                     self.appointment(page, rec)
+                break
+            except NeedsStaff as e:
+                self.book.write(rec, **{"Status": "Error",
+                                         "Remarks / Error": f"Needs staff [{step}]: {e}"[:500]})
+                self.log(rec, step, "Needs staff", str(e))
                 break
             except Rejected as e:
                 vals = {"Remarks / Error": f"Ni-reject ng {self.encoder} sa {e} "
@@ -2572,25 +2903,40 @@ class Encoder:
                 self.book.release(rec)
 
 
-def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc, name: str):
+BACKGROUND_SLOT_BASE = 100  # slot ng background window (hiwalay sa 0..max_par-1 ng mga nakikitang window)
+BACKGROUND_POLL_SECONDS = 10
+
+
+def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc, name: str,
+                 background_slots: int = 0):
     """Isang thread at Chromium window bawat applicant (hanggang max_par). Bawat thread ay may sariling
-    Playwright at Encoder. Ang pagsara ng isang window ay para lang sa applicant na iyon; ang STOP ay para sa lahat."""
+    Playwright at Encoder. Ang pagsara ng isang window ay para lang sa applicant na iyon; ang STOP ay para sa lahat.
+    background_slots: dagdag na naka-minimize na window para sa QR auto-encode (hanggang Profile Saved),
+    tumatakbo kahit puno ang max_par; hindi binibilang sa "busy" ng PC."""
     from playwright.sync_api import sync_playwright
     lock = threading.Lock()
     active: dict = {}          # erp_id -> Thread
+    bg_active: set = set()     # erp_id ng mga background (QR) window
     free_slots = list(range(max_par))
+    free_bg = [BACKGROUND_SLOT_BASE + i for i in range(max(0, int(background_slots or 0)))]
+    last_bg_poll = 0.0
 
     def worker(rec, slot):
         erp_id = rec.data.get("_erp_id")
+        bg = slot >= BACKGROUND_SLOT_BASE
         try:
             with sync_playwright() as wpw:
-                b = launch_browser(wpw, slot)
+                b = launch_browser(wpw, slot, background=True) if bg else launch_browser(wpw, slot)
                 if b is None:
                     print("[X] Hindi mabuksan ang browser para sa", rec.get("Email"))
                     store.release(rec)
                     return
                 try:
-                    make_enc().process(b, rec)
+                    enc = make_enc()
+                    if bg:
+                        enc.make_background()
+                        print(f"[background] QR customer: {rec.get('Email')} (hanggang Profile Saved)")
+                    enc.process(b, rec)
                 finally:
                     try:
                         b.close()
@@ -2606,8 +2952,13 @@ def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc,
         finally:
             with lock:
                 active.pop(erp_id, None)
-                free_slots.append(slot)
-                free_slots.sort()
+                if bg:
+                    bg_active.discard(erp_id)
+                    free_bg.append(slot)
+                    free_bg.sort()
+                else:
+                    free_slots.append(slot)
+                    free_slots.sort()
 
     pending = list(queue)
     waiting_msg = False
@@ -2642,9 +2993,26 @@ def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc,
                 started = True
                 waiting_msg = False
             pending = []
+            # QR auto-encode: hiwalay na naka-minimize na window, kahit busy ang mga nakikitang window
+            if free_bg and hasattr(store, "background_record") and time.time() - last_bg_poll >= BACKGROUND_POLL_SECONDS:
+                last_bg_poll = time.time()
+                with lock:
+                    ids = list(active)
+                bg_rec = store.background_record(exclude=ids)
+                if bg_rec is not None:
+                    erp_id = bg_rec.data.get("_erp_id")
+                    with lock:  # excludeIds: hindi ibibigay ng ERP ang bukas na sa PC na ito
+                        slot = free_bg.pop(0)
+                        t = threading.Thread(target=worker, args=(bg_rec, slot), daemon=True,
+                                             name=f"background-{slot}")
+                        active[erp_id] = t
+                        bg_active.add(erp_id)
+                    t.start()
             with lock:
-                busy, ids = len(active), list(active)
+                ids = list(active)
+                busy = len(active) - len(bg_active)  # ang background window ay hindi binibilang na busy
             RUN_STATE["busy"] = busy
+            _tell_nbi_pnp_open(busy)
             if busy < max_par:
                 try:
                     pending = [r for r in store.records(exclude=ids) if r.status in RESUMABLE]
@@ -2733,6 +3101,16 @@ def refresh_erp_user(store):
         print(f"Naka-link sa ERP account: {u} (pareho ng naka-login sa ERP)")
 
 
+def _tell_nbi_pnp_open(n: int) -> None:
+    """Side by side ng NPC at NBI: sinasabi sa NBI kung ilang NPC Chromium ang bukas (inaayos ng NBI ang sarili nito)."""
+    try:
+        import nbi_encoder
+        nbi_encoder.PNP_OPEN = int(n)
+        nbi_encoder.SIDE_BY_SIDE = bool(LAYOUT["side_by_side"])
+    except Exception:
+        pass
+
+
 def screen_size() -> tuple[int, int]:
     """Laki ng screen (logical pixels), bawas ang taskbar / menu bar. Fallback 1920x1080."""
     try:
@@ -2811,25 +3189,45 @@ def copy_to_clipboard(text: str) -> bool:
     return False
 
 
-def launch_browser(pw, slot: int = 0):
+def with_sandbox(launch, *args, **kw):
+    """Binubuksan ang Chrome/Chromium nang NAKA-sandbox (gaya ng karaniwang Chrome). Kung hindi, nilalagyan ng
+    Playwright ng --no-sandbox, kaya lumalabas sa Chrome ang "You are using an unsupported command-line flag".
+    Kapag pumalya ang may sandbox, ang dating paraan ang gagamitin."""
+    if sys.platform in ("win32", "darwin"):
+        try:
+            return launch(*args, chromium_sandbox=True, **kw)
+        except Exception as e:
+            print(f"[i] Hindi mabuksan nang naka-sandbox ({str(e).splitlines()[0][:120]}); dating paraan.")
+    return launch(*args, **kw)
+
+
+BACKGROUND_ARGS = ["--start-minimized", "--window-size=1366,900",
+                   # tuloy ang page kahit naka-minimize (hindi pinapabagal ng Chrome ang timers)
+                   "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+                   "--disable-backgrounding-occluded-windows"]
+
+
+def launch_browser(pw, slot: int = 0, background: bool = False):
     t_launch = time.time()
-    b = _launch_browser(pw, slot)
+    b = _launch_browser(pw, slot, background)
     print(f"[TIMING] Pagbukas ng browser: {time.time() - t_launch:.1f}s")
     return b
 
 
-def _launch_browser(pw, slot: int = 0):
+def _launch_browser(pw, slot: int = 0, background: bool = False):
     """Sa Mac, ang naka-install na Google Chrome ang uunahin (may Mac na hindi
     suportado ng Chromium ng Playwright, hal. macOS 13). Sa Windows, Chromium muna.
     Kapag side_by_side: sa KANANG kalahati ng screen lalabas ang automation."""
     for channel in _browser_channels():
         try:
             kw = {"headless": False, "slow_mo": SLOW_MO}
-            if LAYOUT["side_by_side"]:
+            if background:
+                kw["args"] = list(BACKGROUND_ARGS)  # naka-minimize: hindi nakaharang sa encoder
+            elif LAYOUT["side_by_side"]:
                 kw["args"] = half_window_args("right", slot)
             if channel:
                 kw["channel"] = channel
-            b = pw.chromium.launch(**kw)
+            b = with_sandbox(pw.chromium.launch, **kw)
             print("Browser:", channel or "chromium (Playwright)")
             return b
         except Exception as e:
@@ -2845,7 +3243,7 @@ def open_erp_window(pw, here: Path, erp_url: str):
             kw = {"headless": False, "no_viewport": True, "args": half_window_args("left")}
             if channel:
                 kw["channel"] = channel
-            ctx = pw.chromium.launch_persistent_context(str(here / "erp-profile"), **kw)
+            ctx = with_sandbox(pw.chromium.launch_persistent_context, str(here / "erp-profile"), **kw)
             # Huwag hayaang kusang i-dismiss ng Playwright ang confirm/prompt ng ERP:
             # ang tao ang sasagot sa mga iyon.
             keep = lambda d: None
@@ -2900,6 +3298,7 @@ def setup_config(here: Path) -> bool:
         "open_erp_window": True,
         "include_errors": False,
         "max_parallel": 3,
+        "background_slots": 1,
     }
     (here / "config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
     print(f"[OK] Nagawa ang config.json sa {here}")
@@ -3283,6 +3682,7 @@ def main():
                 store.heartbeat("")
         print(f"PC ID ng computer na ito: {store.runner_id}")
         print("ERP: " + store.check_online())
+        store.session_start()  # hindi kusang ie-encode ang mga naiwang naka-approve: Approve ulit sa Encoders Hub
         # NBI (NPC + NBI): tumatakbo sa loob ng program na ito, gamit ang parehong PC ID ng PNP.
         # Pagka-DONE ng PNP, kukunin agad ang NBI at bubuksan ang Google Chrome.
         if cfg.get("run_nbi", True):
@@ -3383,6 +3783,10 @@ def main():
     if SLOW_MO:
         print(f"BILIS: {SLOW_MO} ms sa pagitan ng bawat galaw (config: \"pace_ms\")")
     LAYOUT["side_by_side"] = bool(cfg.get("side_by_side", True))
+    global CAPTCHA_ALERT
+    CAPTCHA_ALERT = str(cfg.get("captcha_alert", True)).strip().lower() not in ("0", "false", "no", "off")
+    if CAPTCHA_ALERT:
+        print("CAPTCHA: kapag may CAPTCHA, hihinto at mag-aalerto (tunog + window sa harap); ang encoder ang sasagot.")
     pay_cp = bool(cfg.get("payment_checkpoint", True))
     if pay_cp:
         print("PAYMENT CHECKPOINT: titigil sa pagpili ng payment; ang tao ang magbabayad.")
@@ -3453,7 +3857,12 @@ def main():
             except Exception as e:
                 print(f"[tray] {e}")
             try:
-                run_parallel(store, queue, handled, max_par, watch, make_enc, name)
+                bg_slots = max(0, min(2, int(cfg.get("background_slots", 1) or 0)))
+                if bg_slots:
+                    print(f"QR AUTO-ENCODE: {bg_slots} naka-minimize na window para sa mga customer mula sa QR form "
+                          "(hanggang Profile Saved; ON/OFF sa ERP > Encoders Hub > QR Customers). "
+                          "Config: \"background_slots\" (0 = off).")
+                run_parallel(store, queue, handled, max_par, watch, make_enc, name, background_slots=bg_slots)
             finally:
                 try:
                     import tray
@@ -3468,6 +3877,7 @@ def main():
             ask_retry("Hindi mabuksan ang browser. I-install ang Google Chrome "
                       "(https://www.google.com/chrome/) o patakbuhin ulit ang install.")
             return
+        _tell_nbi_pnp_open(1)  # bukas ang NPC Chromium habang tumatakbo ito (side by side sa NBI)
         try:
             claim_mode = bool(getattr(store, "claim_supported", False))
             while True:
@@ -3501,6 +3911,7 @@ def main():
         except (StopAll, KeyboardInterrupt) as e:
             print("Itinigil:", e)
         finally:
+            _tell_nbi_pnp_open(0)
             browser.close()
     print("Tapos." + (" Na-update ang ERP." if use_erp else " Tingnan ang Excel at ang logs folder."))
 

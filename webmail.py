@@ -1,4 +1,4 @@
-"""Hostinger webmail (webmail.hostinger.com) para sa catch-all na all.mail@primadz.com.
+"""Hostinger webmail (webmail.hostinger.com) para sa catch-all na online@primadz.com.
 
 Ginagamit sa pag-reset ng password ng PNP (Forgot Password) at puwede rin sa NBI activation.
 Hindi alam ang eksaktong HTML ng webmail, kaya hinahanap ang mga field ayon sa karaniwang ayos
@@ -11,7 +11,7 @@ import re
 import time
 
 WEBMAIL_URL = "https://webmail.hostinger.com/"
-WEBMAIL_USER = "all.mail@primadz.com"
+WEBMAIL_USER = "online@primadz.com"
 
 
 def _frames(page):

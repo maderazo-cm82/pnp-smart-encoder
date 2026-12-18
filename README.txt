@@ -70,6 +70,18 @@ tuloy ang iba. Tingnan ang pangalan/email sa asul na panel ng bawat window.
   - "max_parallel": 1 = isa-isa (dating takbo).
 
 
+QR AUTO-ENCODE (BACKGROUND)
+---------------------------
+Mula 2026.12.5.15: may isang dagdag na NAKA-MINIMIZE na window para sa mga customer na nag-fill up sa
+Clearance QR form (PNP lang, hindi NBI). Gumagawa ito ng PNP account gamit ang office email na galing sa
+ERP, at nagse-SAVE PROFILE nang walang pause. Humihinto ito doon; ang cashier ang tutuloy (appointment/bayad).
+  - Tumatakbo kahit busy ang 3 window; hindi ito binibilang na "busy" sa POS.
+  - ON/OFF, oras at limit bawat araw: ERP > Encoders Hub > QR Customers > Auto-encode settings.
+  - Kapag kailangan ng tao (may PNP account na, First Time Job Seeker, hindi mapunan ang field, CAPTCHA),
+    hindi ito naghihintay: Error na "Needs staff" sa ERP, at ang encoder ang tatapos.
+  - "background_slots": 0 = huwag gamitin sa PC na ito.
+
+
 KAPAG MAY ERROR
 ---------------
 Hindi isinasara ang browser. Lalabas ang panel na may eksaktong error at apat na button:
@@ -160,6 +172,7 @@ SETTINGS SA config.json (optional)
   "payment_checkpoint": true   hihinto sa payment para sa encoder
   "keep_open_on_error": true   false = isasara ang browser kapag may error
   "max_parallel": 3            ilang sabay na Chromium window (1 = isa-isa)
+  "background_slots": 1        naka-minimize na window para sa QR auto-encode (0 = off)
   "auto_update": true          false = huwag mag-auto-update
   "runner_id": "SP-PC1"        pangalan ng PC (dapat iba-iba kada PC)
   "erp_username": "juan"       para hindi na itanong tuwing bubuksan
