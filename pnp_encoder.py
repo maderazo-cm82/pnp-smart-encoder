@@ -25,7 +25,7 @@ from pathlib import Path
 import captcha_watch
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.5.14"
+VERSION = "2026.12.5.15"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -69,6 +69,11 @@ class StopAll(Exception):
 
 class Rejected(Exception):
     """Ni-reject ng encoder ang record sa isang approval."""
+
+
+class NeedsStaff(Exception):
+    """Background (QR auto-encode): kailangan ng tao (CAPTCHA, may account na, hindi tugma, atbp.).
+    Hindi naghihintay ang background window: ERROR sa ERP, at ang staff ang tatapos."""
 
 
 class EmailExists(Exception):
@@ -634,6 +639,7 @@ def profile_to_row(item: dict, password: str) -> dict:
         "Remarks / Error": r.get("remarks") or "",
         "_erp_id": item.get("id"),
         "_approved_at": r.get("approvedAt") or "",
+        "_stop_after": item.get("stopAfter") or "",
     }
 
 
@@ -692,6 +698,33 @@ class ErpStore:
 
     machine_id = ""
     conflict = False
+    background_supported: bool | None = None
+
+    def background_record(self, exclude: list | None = None) -> "Record | None":
+        """QR auto-encode: isang customer mula sa Clearance QR form (claim na may background:true).
+        Ang ERP lang ang nagpapasya kung naka-ON (oras, limit bawat araw). Kapag luma ang ERP at bumalik
+        ang karaniwang applicant (walang stopAfter), ibinabalik agad at pinapatay ang background slot."""
+        if self.background_supported is False or not self.claim_supported:
+            return None
+        try:
+            data = http_json("POST", f"{self.base}/api/pnp-runner/claim", self.token, {
+                "runnerId": self.runner_id, "machineId": self.machine_id, "erpUser": self.erp_user,
+                "branch": self.branch, "days": 7, "background": True, "excludeIds": list(exclude or [])})
+        except Exception as e:
+            print("[background] Hindi makakuha ng QR customer (susubukan ulit):", str(e)[:160])
+            return None
+        item = (data or {}).get("item")
+        if not item:
+            return None
+        self._row += 1
+        rec = Record(self._row, profile_to_row(item, self.password))
+        if rec.data.get("_stop_after") != "PROFILE_SAVED":
+            self.release(rec)
+            self.background_supported = False
+            print("[background] Luma pa ang ERP (walang QR auto-encode). Naka-off ang background slot.")
+            return None
+        self.background_supported = True
+        return rec
 
     def session_start(self) -> int:
         """Pagbukas ng Smart Encoder: ang mga naiwang naka-approve na PENDING para sa PC na ito ay ibinabalik ng ERP
@@ -1236,6 +1269,17 @@ class Encoder:
         self.log_path = log_dir / f"encode_log_{datetime.now(PH_TZ):%Y%m%d}.csv"
         self.stop_requested = False
         self._captcha: dict = {}  # id(page) -> captcha_watch.Watch
+        # QR auto-encode sa background: walang pause, walang hinihintay na tao, hihinto pagkatapos ng Profile Saved
+        self.background = False
+
+    def make_background(self):
+        """Background slot: tuloy-tuloy hanggang SAVE PROFILE (walang profile checkpoint), at ang anumang
+        kailangang gawin ng tao ay nagiging ERROR "needs staff" sa ERP (hindi naghihintay)."""
+        self.background = True
+        self.auto = True
+        self.profile_checkpoint = False
+        self.keep_open_on_error = False
+        return self
 
     # ---------- CAPTCHA (human in the loop: ang encoder ang sumasagot, hindi ang program) ----------
     def captcha_watch(self, page) -> "captcha_watch.Watch":
@@ -1247,6 +1291,11 @@ class Encoder:
     def captcha_gate(self, page) -> float:
         """Kapag may CAPTCHA: HUMINTO, alertuhin ang encoder (tunog, window sa harap, pulang panel), at hintaying
         siya ang sumagot. Ibinabalik kung ilang segundo naghintay (0 kapag wala)."""
+        if self.background:
+            st = self.captcha_watch(page).poll(page, force=True) if CAPTCHA_ALERT else None
+            if st:
+                raise NeedsStaff("CAPTCHA on the PNP site")
+            return 0.0
         if not CAPTCHA_ALERT:
             return 0.0
 
@@ -1303,6 +1352,13 @@ class Encoder:
 
     def wait_for(self, page, done, key, title, html, buttons, poll=0.5):
         """Hinihintay na matapos ang hakbang (done() == True) o pumindot ang encoder ng button."""
+        if self.background:
+            try:
+                if done():
+                    return "done"
+            except Exception:
+                pass
+            raise NeedsStaff(re.sub(r"<[^>]+>", "", str(title))[:120] or "staff action needed")
         last_hb = time.time()
         while True:
             if hasattr(self.book, "heartbeat") and time.time() - last_hb > 30:
@@ -1891,6 +1947,13 @@ class Encoder:
         has_record = bool(getattr(self, "has_record", False))
         unresolved = self.verify_profile(page, rec, expect, pause_instead=has_record)
 
+        if self.background:
+            if has_record:
+                raise NeedsStaff("Customer already has a PNP account")
+            if unresolved:
+                raise NeedsStaff("Site does not match the ERP: " + ", ".join(l for l, _, _ in unresolved)[:160])
+            if rec.is_ftjs:
+                raise NeedsStaff("First Time Job Seeker: staff must check the barangay certificate")
         # FTJS: ang checkbox ay nagbubukas ng YES/NO — ang encoder ang pipindot ng YES
         ftjs_note = ""
         if rec.is_ftjs and not page.locator("#ftjs").is_checked():
@@ -1931,6 +1994,9 @@ class Encoder:
                          + "<br>".join(f"{esc(f)}: {esc(r)}" for f, r in site_fix)
                          + '<br>Piliin ang tamang laman sa site, tapos pindutin ang <b>SAVE PROFILE</b>. '
                          'Itatama rin ng program ang ERP para hindi na mag-error sa susunod.</div>') + diff_html
+        if self.background and (diffs or site_fix):
+            raise NeedsStaff("Program could not fill: " + ", ".join(
+                [l for l, _, _ in diffs] + [f for f, _ in site_fix])[:160])
         # Laging may pause kapag may record na (kahit naka-off ang profile_checkpoint): ang encoder ang pipili ng I-SAVE
         if self.auto and (self.profile_checkpoint or diffs or has_record or site_fix):
             cp_keys = ["Sex", "Civil Status", "Birth Date", "PWD ID Number", "PWD Category",
@@ -2723,7 +2789,7 @@ class Encoder:
             self.book.write(rec, **{"Status": "Error", "Remarks / Error": "; ".join(problems)})
             self.log(rec, "Validation", "Error", "; ".join(problems))
             return
-        if LAYOUT["side_by_side"]:
+        if LAYOUT["side_by_side"] and not self.background:
             ctx = browser.new_context(no_viewport=True)  # sumusunod sa laki ng kalahating window
         else:
             ctx = browser.new_context(viewport={"width": 1366, "height": 860})
@@ -2750,6 +2816,9 @@ class Encoder:
                             rec.data["Email"] = regular
                             alt = ""
                     if alt or self.is_registered(page, rec):
+                        if self.background:
+                            raise NeedsStaff("Customer already has a PNP account"
+                                             + (f" (alternate email {alt})" if alt else ""))
                         # Registered na: walang bagong account; ia-update ang profile (laging may pause bago i-save)
                         self.has_record = True
                         self.book.write(rec, **{"Status": "Account Created", "Encoder": self.encoder,
@@ -2764,6 +2833,8 @@ class Encoder:
                             step = "Account Created"
                             self.login(page, rec)
                         except EmailExists as ee:
+                            if self.background:
+                                raise NeedsStaff("Email already has a PNP account")
                             self.handle_email_exists(page, rec, str(ee))
                             step = "Account Created"
                 elif "/signin" in page.url or page.url == "about:blank":
@@ -2771,8 +2842,16 @@ class Encoder:
                 if step == "Account Created":
                     self.profile(page, rec)
                     step = "Profile Saved"
+                if step == "Profile Saved" and self.background:
+                    self.log(rec, "Background", "Profile Saved", "QR auto-encode: the cashier continues")
+                    break
                 if step == "Profile Saved":
                     self.appointment(page, rec)
+                break
+            except NeedsStaff as e:
+                self.book.write(rec, **{"Status": "Error",
+                                         "Remarks / Error": f"Needs staff [{step}]: {e}"[:500]})
+                self.log(rec, step, "Needs staff", str(e))
                 break
             except Rejected as e:
                 vals = {"Remarks / Error": f"Ni-reject ng {self.encoder} sa {e} "
@@ -2824,25 +2903,40 @@ class Encoder:
                 self.book.release(rec)
 
 
-def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc, name: str):
+BACKGROUND_SLOT_BASE = 100  # slot ng background window (hiwalay sa 0..max_par-1 ng mga nakikitang window)
+BACKGROUND_POLL_SECONDS = 10
+
+
+def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc, name: str,
+                 background_slots: int = 0):
     """Isang thread at Chromium window bawat applicant (hanggang max_par). Bawat thread ay may sariling
-    Playwright at Encoder. Ang pagsara ng isang window ay para lang sa applicant na iyon; ang STOP ay para sa lahat."""
+    Playwright at Encoder. Ang pagsara ng isang window ay para lang sa applicant na iyon; ang STOP ay para sa lahat.
+    background_slots: dagdag na naka-minimize na window para sa QR auto-encode (hanggang Profile Saved),
+    tumatakbo kahit puno ang max_par; hindi binibilang sa "busy" ng PC."""
     from playwright.sync_api import sync_playwright
     lock = threading.Lock()
     active: dict = {}          # erp_id -> Thread
+    bg_active: set = set()     # erp_id ng mga background (QR) window
     free_slots = list(range(max_par))
+    free_bg = [BACKGROUND_SLOT_BASE + i for i in range(max(0, int(background_slots or 0)))]
+    last_bg_poll = 0.0
 
     def worker(rec, slot):
         erp_id = rec.data.get("_erp_id")
+        bg = slot >= BACKGROUND_SLOT_BASE
         try:
             with sync_playwright() as wpw:
-                b = launch_browser(wpw, slot)
+                b = launch_browser(wpw, slot, background=True) if bg else launch_browser(wpw, slot)
                 if b is None:
                     print("[X] Hindi mabuksan ang browser para sa", rec.get("Email"))
                     store.release(rec)
                     return
                 try:
-                    make_enc().process(b, rec)
+                    enc = make_enc()
+                    if bg:
+                        enc.make_background()
+                        print(f"[background] QR customer: {rec.get('Email')} (hanggang Profile Saved)")
+                    enc.process(b, rec)
                 finally:
                     try:
                         b.close()
@@ -2858,8 +2952,13 @@ def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc,
         finally:
             with lock:
                 active.pop(erp_id, None)
-                free_slots.append(slot)
-                free_slots.sort()
+                if bg:
+                    bg_active.discard(erp_id)
+                    free_bg.append(slot)
+                    free_bg.sort()
+                else:
+                    free_slots.append(slot)
+                    free_slots.sort()
 
     pending = list(queue)
     waiting_msg = False
@@ -2894,8 +2993,24 @@ def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc,
                 started = True
                 waiting_msg = False
             pending = []
+            # QR auto-encode: hiwalay na naka-minimize na window, kahit busy ang mga nakikitang window
+            if free_bg and hasattr(store, "background_record") and time.time() - last_bg_poll >= BACKGROUND_POLL_SECONDS:
+                last_bg_poll = time.time()
+                with lock:
+                    ids = list(active)
+                bg_rec = store.background_record(exclude=ids)
+                if bg_rec is not None:
+                    erp_id = bg_rec.data.get("_erp_id")
+                    with lock:  # excludeIds: hindi ibibigay ng ERP ang bukas na sa PC na ito
+                        slot = free_bg.pop(0)
+                        t = threading.Thread(target=worker, args=(bg_rec, slot), daemon=True,
+                                             name=f"background-{slot}")
+                        active[erp_id] = t
+                        bg_active.add(erp_id)
+                    t.start()
             with lock:
-                busy, ids = len(active), list(active)
+                ids = list(active)
+                busy = len(active) - len(bg_active)  # ang background window ay hindi binibilang na busy
             RUN_STATE["busy"] = busy
             _tell_nbi_pnp_open(busy)
             if busy < max_par:
@@ -3086,21 +3201,29 @@ def with_sandbox(launch, *args, **kw):
     return launch(*args, **kw)
 
 
-def launch_browser(pw, slot: int = 0):
+BACKGROUND_ARGS = ["--start-minimized", "--window-size=1366,900",
+                   # tuloy ang page kahit naka-minimize (hindi pinapabagal ng Chrome ang timers)
+                   "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+                   "--disable-backgrounding-occluded-windows"]
+
+
+def launch_browser(pw, slot: int = 0, background: bool = False):
     t_launch = time.time()
-    b = _launch_browser(pw, slot)
+    b = _launch_browser(pw, slot, background)
     print(f"[TIMING] Pagbukas ng browser: {time.time() - t_launch:.1f}s")
     return b
 
 
-def _launch_browser(pw, slot: int = 0):
+def _launch_browser(pw, slot: int = 0, background: bool = False):
     """Sa Mac, ang naka-install na Google Chrome ang uunahin (may Mac na hindi
     suportado ng Chromium ng Playwright, hal. macOS 13). Sa Windows, Chromium muna.
     Kapag side_by_side: sa KANANG kalahati ng screen lalabas ang automation."""
     for channel in _browser_channels():
         try:
             kw = {"headless": False, "slow_mo": SLOW_MO}
-            if LAYOUT["side_by_side"]:
+            if background:
+                kw["args"] = list(BACKGROUND_ARGS)  # naka-minimize: hindi nakaharang sa encoder
+            elif LAYOUT["side_by_side"]:
                 kw["args"] = half_window_args("right", slot)
             if channel:
                 kw["channel"] = channel
@@ -3175,6 +3298,7 @@ def setup_config(here: Path) -> bool:
         "open_erp_window": True,
         "include_errors": False,
         "max_parallel": 3,
+        "background_slots": 1,
     }
     (here / "config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
     print(f"[OK] Nagawa ang config.json sa {here}")
@@ -3733,7 +3857,12 @@ def main():
             except Exception as e:
                 print(f"[tray] {e}")
             try:
-                run_parallel(store, queue, handled, max_par, watch, make_enc, name)
+                bg_slots = max(0, min(2, int(cfg.get("background_slots", 1) or 0)))
+                if bg_slots:
+                    print(f"QR AUTO-ENCODE: {bg_slots} naka-minimize na window para sa mga customer mula sa QR form "
+                          "(hanggang Profile Saved; ON/OFF sa ERP > Encoders Hub > QR Customers). "
+                          "Config: \"background_slots\" (0 = off).")
+                run_parallel(store, queue, handled, max_par, watch, make_enc, name, background_slots=bg_slots)
             finally:
                 try:
                     import tray
