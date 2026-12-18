@@ -23,14 +23,15 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from pnp_encoder import PANEL_JS, PANEL_LOGO, VERSION, PendingResults, esc, http_json, load_config, post_result
+import captcha_watch
+from pnp_encoder import PANEL_JS, PANEL_LOGO, VERSION, PendingResults, esc, http_json, load_config, post_result, with_sandbox
 
 SITE = "https://clearance.nbi.gov.ph"
 POLL_SECONDS = 6
 IDLE_CLOSE_SECONDS = 30  # isinasara ang Chrome kapag wala nang NBI na nakapila
 LOCK_NAME = "nbi.lock"
 WEBMAIL = "https://webmail.hostinger.com/"
-WEBMAIL_USER = "all.mail@primadz.com"  # catch-all: dito pumapasok ang activation email ng lahat ng client
+WEBMAIL_USER = "online@primadz.com"  # catch-all: dito pumapasok ang activation email ng lahat ng client
 ACTIVATION_RE = re.compile(r"ACTIVATION LINK|ACCOUNT ACTIVATION", re.I)
 
 
@@ -39,6 +40,42 @@ class StopAll(Exception):
 
 
 BUSY: set = set()  # mga NBI client na ginagawa ngayon sa PC na ito
+# Side by side: itinatakda ng pnp_encoder. PNP_OPEN = ilang PNP (NPC) Chromium ang bukas ngayon.
+# Kapag may bukas na NPC: ang NBI ay sa KALIWANG kalahati (ang NPC ay nasa kanan); kapag wala: maximized.
+SIDE_BY_SIDE = True
+PNP_OPEN = 0
+_ARRANGED: dict = {}  # id(context) -> "left" | "max" (huling ginawa)
+
+
+def arrange_window(page, slot: int = 0) -> None:
+    """Inaayos ang NBI window ayon sa kung may bukas na NPC (sa parehong thread ng page lang tinatawag)."""
+    try:
+        if page is None or page.is_closed():
+            return
+        want = "left" if (SIDE_BY_SIDE and PNP_OPEN > 0) else "max"
+        key = id(page.context)
+        if _ARRANGED.get(key) == want:
+            return
+        cdp = page.context.new_cdp_session(page)
+        try:
+            win = cdp.send("Browser.getWindowForTarget")["windowId"]
+            if want == "max":
+                cdp.send("Browser.setWindowBounds", {"windowId": win, "bounds": {"windowState": "maximized"}})
+            else:
+                from pnp_encoder import screen_size
+                w, h = screen_size()
+                off = 40 * max(0, slot)
+                cdp.send("Browser.setWindowBounds", {"windowId": win, "bounds": {"windowState": "normal"}})
+                cdp.send("Browser.setWindowBounds", {"windowId": win, "bounds": {
+                    "left": off, "top": off, "width": max(600, w // 2 - off), "height": max(500, h - off)}})
+        finally:
+            try:
+                cdp.detach()
+            except Exception:
+                pass
+        _ARRANGED[key] = want
+    except Exception:
+        pass  # hindi kritikal: mananatili lang ang dating laki ng window
 
 
 # ---------------------------------------------------------------------------
@@ -263,14 +300,29 @@ def _cfg_bool(cfg: dict, key: str, default: bool) -> bool:
     return str(val).strip().lower() not in ("0", "false", "no", "off")
 
 
+# Lumang default (bago 2026.12.5.13) na mas mabagal kaysa NPC. Kapag ito pa ang nasa config.json, binabalewala:
+# pareho na ang bilis ng NBI at NPC (pace_ms ng NPC, fill agad gaya ng NPC, walang dagdag na hintay bawat field).
+_LEGACY_NBI_SPEED = {"nbi_pace_ms": 500, "nbi_type_delay_ms": 67, "nbi_field_gap_ms": 500}
+
+
+def _speed(cfg: dict, key: str, default: int) -> int:
+    v = _cfg_int(cfg, key, default)
+    return default if v == _LEGACY_NBI_SPEED.get(key) else v
+
+
 def nbi_options(cfg: dict) -> dict:
-    """Bilis at pause ng NBI (config). Default: mas mabagal kaysa NPC (pace 500, type 67, gap 500)."""
+    """Bilis at pause ng NBI (config). Default: kapareho ng NPC (pace_ms 300, fill agad, walang field gap)."""
+    pace = _cfg_int(cfg, "pace_ms", 300)
     return {
-        "slow_mo": _cfg_int(cfg, "nbi_pace_ms", 500),
-        "type_delay_ms": _cfg_int(cfg, "nbi_type_delay_ms", 67),
-        "field_gap_ms": _cfg_int(cfg, "nbi_field_gap_ms", 500),
+        "slow_mo": _speed(cfg, "nbi_pace_ms", pace),
+        "type_delay_ms": _speed(cfg, "nbi_type_delay_ms", 0),
+        "field_gap_ms": _speed(cfg, "nbi_field_gap_ms", 0),
         "profile_checkpoint": _cfg_bool(cfg, "nbi_profile_checkpoint", True),
         "payment_checkpoint": _cfg_bool(cfg, "nbi_payment_checkpoint", False),
+        # CAPTCHA: huminto + alerto (encoder ang sasagot). Sa Register: pagkasagot ng encoder sa reCAPTCHA,
+        # kusang pipindutin ng program ang SIGN UP (kapag walang "Check" sa form).
+        "captcha_alert": _cfg_bool(cfg, "captcha_alert", True),
+        "captcha_auto_signup": _cfg_bool(cfg, "nbi_captcha_auto_signup", True),
     }
 
 
@@ -304,13 +356,73 @@ class Nbi:
         self.page = page
         self.log = log
         o = opts or {}
-        self.type_delay_ms = max(0, int(o.get("type_delay_ms", 67)))
-        self.field_gap_ms = max(0, int(o.get("field_gap_ms", 500)))
+        self.type_delay_ms = max(0, int(o.get("type_delay_ms", 0)))
+        self.field_gap_ms = max(0, int(o.get("field_gap_ms", 0)))
         self.profile_checkpoint = bool(o.get("profile_checkpoint", True))
         self.payment_checkpoint = bool(o.get("payment_checkpoint", False))
         self.paused = False  # nasa Python (hindi nawawala kapag nag-reload ang page)
         self.client_name = ""
         self.step = ""
+        self.captcha_on = bool(o.get("captcha_alert", True))
+        self.captcha_auto_signup = bool(o.get("captcha_auto_signup", True))
+        self.captcha = captcha_watch.Watch(log=lambda m: self.log(m))
+        self._captcha_checked = 0.0
+
+    # ---------- CAPTCHA (human in the loop: ang encoder ang sumasagot, hindi ang program) ----------
+    def on_register(self) -> bool:
+        try:
+            return bool(self.page.evaluate(
+                "() => !!document.querySelector('#password_confirmation, input[name=password_confirmation]')"))
+        except Exception:
+            return False
+
+    def captcha_gate(self) -> float:
+        """Sa mga hakbang na automatic: kapag may CAPTCHA na kailangang sagutan, HUMINTO, alertuhin ang encoder at
+        hintaying masagot. Sa Register, ang "I'm not a robot" ay hakbang ng encoder sa dulo (hindi humihinto habang
+        nagpupuno); humihinto lang kapag bukas ang picture challenge."""
+        if not self.captcha_on or time.time() - self._captcha_checked < captcha_watch.CHECK_EVERY:
+            return 0.0
+        self._captcha_checked = time.time()
+        st = captcha_watch.check(self.page)
+        if not st or not st.get("needs"):
+            return 0.0
+        def blocking(cur) -> bool:
+            return bool(cur.get("challenge") or cur.get("interstitial")) or not self.on_register()
+
+        if not blocking(st):
+            return 0.0
+        who = self.client_name
+
+        def show(cur):
+            self.panel("nbi-captcha", "NBI: CAPTCHA - your turn",
+                       (f"<b>{esc(who)}</b><br>" if who else "") + captcha_watch.banner_html(cur)
+                       + "Nothing else to press here. After the CAPTCHA, the program continues the same step.",
+                       [STOP_BTN])
+
+        def stop():
+            if self.page.is_closed():
+                raise StopAll("Isinara ang browser")
+            if self.poll_action() == "stop":
+                raise StopAll("Pinindot ang STOP")
+
+        return self.captcha.wait(self.page, show, None, stop, blocking=blocking)
+
+    def captcha_solved_now(self) -> bool:
+        """May CAPTCHA sa page at nasagot na (hindi nagki-click; tinitingnan lang)."""
+        st = captcha_watch.check(self.page, mark=False)
+        return bool(st and st.get("solved") and not st.get("needs"))
+
+    def auto_sign_up(self, problems: list) -> bool:
+        """Pagkasagot ng encoder sa reCAPTCHA ng Register: pindutin ang SIGN UP (isang beses lang).
+        Hindi pinipindot kapag may "Check" sa form, may bukas na popup, o blangko ang form."""
+        if not self.captcha_auto_signup or problems or self.modal_visible() or self.blank("first_name"):
+            return False
+        self.page.wait_for_timeout(600)
+        if not self.captcha_solved_now():
+            return False
+        ok = self.click("SIGN UP")
+        self.log("CAPTCHA solved: program pressed SIGN UP" if ok else "CAPTCHA solved: SIGN UP button not found")
+        return ok
 
     def auto_modals(self):
         try:
@@ -371,6 +483,7 @@ class Nbi:
             raise StopAll("Isinara ang browser")
         label = step or self.step or "NBI"
         if not self.paused:
+            self.captcha_gate()
             a = self.poll_action()
             if a == "stop":
                 raise StopAll("Pinindot ang STOP")
@@ -408,7 +521,9 @@ class Nbi:
         if restore:
             self.panel(*restore)
 
-    def wait_action(self, key, title, html, buttons, done=None):
+    def wait_action(self, key, title, html, buttons, done=None, on_captcha_solved=None):
+        """on_captcha_solved(): tinatawag nang isang beses kapag nasagot na ng encoder ang CAPTCHA sa page."""
+        fired = False
         btns = list(buttons)
         if not any(b.get("id") == "pause" for b in btns):
             btns.insert(max(0, len(btns) - 2), PAUSE_BTN)
@@ -420,7 +535,19 @@ class Nbi:
                 self.pause_point(title, restore=(key, title, html, btns))
                 continue
             self.auto_modals()
-            self.panel(key, title, html, btns)
+            arrange_window(self.page, getattr(self, "slot", 0))
+            # CAPTCHA: alerto + pulang bahagi sa panel (hindi binibilang habang may popup ng site, hal. OTP)
+            cap = self.captcha.poll(self.page) if self.captcha_on and not self.modal_visible() else None
+            if cap:
+                self.panel(f"{key}-captcha", title, captcha_watch.banner_html(cap) + html, btns)
+            else:
+                self.panel(key, title, html, btns)
+            if on_captcha_solved and not fired and not cap and self.captcha_solved_now():
+                fired = True
+                try:
+                    on_captcha_solved()
+                except Exception as e:
+                    self.log(f"CAPTCHA: {e}")
             a = self.poll_action()
             if a == "stop":
                 raise StopAll("Pinindot ang STOP")
@@ -456,6 +583,7 @@ class Nbi:
             self.pause_point()
             end += time.time() - t0 if time.time() - t0 > 1 else 0  # ang oras ng pause ay hindi kasama
             self.auto_modals()
+            arrange_window(self.page, getattr(self, "slot", 0))
             self.page.wait_for_timeout(400)
 
     def wait_until_idle(self, seconds: float = 15):
@@ -497,12 +625,16 @@ class Nbi:
                 el.select_option(v)
                 self.page.wait_for_timeout(max(100, self.field_gap_ms))
             else:
-                # Dahan-dahang pag-type (gaya ng NPC) at Tab para tanggapin ng site (React) ang value
+                # Gaya ng NPC: fill agad (isang galaw), Tab para tanggapin ng site (React) ang value.
+                # Kapag may nbi_type_delay_ms sa config (> 0): dahan-dahang pag-type gaya ng dati.
                 text = str(value)
-                el.click(timeout=5000)
-                el.fill("")
-                if text:
-                    el.press_sequentially(text, delay=self.type_delay_ms)
+                if self.type_delay_ms > 0:
+                    el.click(timeout=5000)
+                    el.fill("")
+                    if text:
+                        el.press_sequentially(text, delay=self.type_delay_ms)
+                else:
+                    el.fill(text, timeout=5000)
                 el.press("Tab")
                 if (el.input_value() or "").strip().upper() != text.strip().upper():
                     el.fill(text)  # fallback: hal. may mask ang field
@@ -545,7 +677,7 @@ class Nbi:
         return out
 
     def _fill_panel(self, key: str, title: str) -> tuple:
-        return (key, title, f"<b>{esc(self.client_name)}</b><br>The program is filling the form slowly. "
+        return (key, title, f"<b>{esc(self.client_name)}</b><br>The program is filling the form. "
                 "Press <b>PAUSE</b> to stop it and fix something.", [PAUSE_BTN, ERR_BTN, STOP_BTN])
 
     def _fill_plan(self, scope, plan, restore, problems: list, edited: set):
@@ -564,7 +696,8 @@ class Nbi:
             x = self.set_field(scope, n, k, v)
             if x:
                 problems.append(x)
-            gap = max(self.field_gap_ms * 3, 750) if _is_cascade_trigger(n) else self.field_gap_ms
+            # Gender / Civil Status / Birth Date: may lumalabas na ibang field, kaya may maikling hintay pa rin
+            gap = max(self.field_gap_ms * 3, 600) if _is_cascade_trigger(n) else self.field_gap_ms
             if gap:
                 self.page.wait_for_timeout(gap)
 
@@ -659,7 +792,7 @@ class Nbi:
     _mail_last = 0.0
 
     def watch_activation(self, email: str):
-        """Pagka-OTP: binubuksan ang webmail (Hostinger) ng all.mail@primadz.com (catch-all) gamit ang password ng
+        """Pagka-OTP: binubuksan ang webmail (Hostinger) ng online@primadz.com (catch-all) gamit ang password ng
         office, hinahanap ang "Membership Confirmation" para sa email ng client (mula sa ERP) at pinipindot ang
         Activate Account. Kapag nakita ang /email-verification?success=1: isinasara ang tab na iyon, bumabalik sa NBI
         tab at nagsa-Sign In gamit ang email ng client at ang password ng office.
@@ -722,7 +855,7 @@ class Nbi:
         wm = self._webmail
         if wm is None or wm.is_closed():
             return
-        # 1) Login: all.mail@primadz.com + password ng office, ISANG beses lang (dati: inuulit bawat 1.5s habang
+        # 1) Login: online@primadz.com + password ng office, ISANG beses lang (dati: inuulit bawat 1.5s habang
         #    nakikita ang password field, kaya puwedeng ma-lock ng Hostinger ang mailbox)
         import webmail as _wmod
         if self._mail_step not in ("gave-up", "activating") and wm.locator("input[type=password]:visible").count():
@@ -858,16 +991,19 @@ def process(nb: Nbi, q: NbiQueue, item: dict):
                 a = nb.wait_action(
                 f"reg-{item['id']}-{refill}", "NBI: Register",
                 f"<b>{esc(name)}</b>{warn}<ol style='padding-left:18px;margin:6px 0'>"
-                "<li>Answer the <b>reCAPTCHA</b>, then press <b>SIGN UP</b>.</li>"
+                + ("<li>Answer the <b>reCAPTCHA</b> (I'm not a robot). The program then presses <b>SIGN UP</b> "
+                   "by itself.</li>" if nb.captcha_auto_signup and not problems else
+                   "<li>Answer the <b>reCAPTCHA</b>, then press <b>SIGN UP</b>.</li>") +
                 "<li>Type the <b>OTP</b> from the customer's SMS, then <b>SUBMIT</b>.</li>"
-                "<li>The program opens the <b>webmail</b> (all.mail@primadz.com), finds the NBI email for "
+                "<li>The program opens the <b>webmail</b> (online@primadz.com), finds the NBI email for "
                 f"<b>{esc(f.get('email', ''))}</b>, clicks <b>Activate Account</b> and signs in here by itself. "
                 "If it cannot, do it in the webmail tab (the link expires in about 10 minutes).</li></ol>"
                 "If the email already has an NBI account, just <b>sign in</b>. The program continues by itself after sign in.<hr>"
                 + summary_html(item),
                 [err_btn, stop_btn],
                 done=lambda: nb.watch_activation(f.get("email", "")) or nb.logged_in()
-                or (refill < 3 and not nb.webmail_opened and nb.blank("first_name")))
+                or (refill < 3 and not nb.webmail_opened and nb.blank("first_name")),
+                on_captcha_solved=lambda: nb.auto_sign_up(problems))
                 if a != "done" or nb.logged_in():
                     break
                 refill += 1  # blangko ulit ang form (ni-reload o nag-render ulit ang site): punan ulit nang kusa
@@ -1014,8 +1150,8 @@ def launch(pw, here: Path, slot: int = 0, slow_mo: int = 0):
     folder = here / ("nbi-profile" if slot == 0 else f"nbi-profile-{slot + 1}")
     for channel in (["chrome"] if sys.platform == "darwin" else ["chrome", "msedge"]):
         try:
-            ctx = pw.chromium.launch_persistent_context(
-                str(folder), channel=channel, headless=False, no_viewport=True,
+            ctx = with_sandbox(
+                pw.chromium.launch_persistent_context, str(folder), channel=channel, headless=False, no_viewport=True,
                 slow_mo=max(0, int(slow_mo or 0)), args=["--start-maximized"])
             ctx.on("page", lambda pg: pg.on("dialog", lambda d: None))
             try:
@@ -1122,6 +1258,7 @@ def run_loop(q: NbiQueue, here: Path, log, should_stop=lambda: False, slot: int 
                     if ready is not None:
                         try:
                             if not ready.is_closed():
+                                arrange_window(ready, slot)
                                 Nbi(ready, log).auto_modals()  # isinasara na ang mga popup habang naghihintay
                         except Exception:
                             pass
@@ -1162,6 +1299,8 @@ def run_loop(q: NbiQueue, here: Path, log, should_stop=lambda: False, slot: int 
                         except Exception:
                             pass
                     nb = Nbi(page, log, opts)
+                    nb.slot = slot
+                    arrange_window(page, slot)
                     nb.mail_password = mail_password
                     try:
                         process(nb, q, item)
