@@ -523,9 +523,12 @@ def launch(pw, here: Path):
     return None
 
 
+BUSY: set = set()  # nakikita ng Smart Encoder: hindi isinasara habang may TPL na ine-encode
+
+
 def hold_single_instance(here: Path) -> bool:
-    """Isang PrimeOne window lang bawat PC (iisang browser profile). Ang primeone.lock ay ina-update bawat 30s
-    habang bukas; kapag sariwa pa, may bukas nang PrimeOne window."""
+    """Isang PrimeOne lang bawat PC (iisang browser profile). Ang primeone.lock ay ina-update bawat 30s
+    habang bukas; kapag sariwa pa, may bukas nang PrimeOne (sa Smart Encoder o sa run-primeone.bat)."""
     import threading
     lock = here / "primeone.lock"
     try:
@@ -542,34 +545,32 @@ def hold_single_instance(here: Path) -> bool:
                 lock.write_text(str(datetime.now()), encoding="utf-8")
             except OSError:
                 pass
-    threading.Thread(target=touch, daemon=True).start()
+    threading.Thread(target=touch, daemon=True, name="primeone-lock").start()
     return True
 
 
-def main():
-    here = Path(__file__).resolve().parent
-    if not hold_single_instance(here):
-        print("Bukas na ang PrimeOne TPL encoder sa ibang window. Isara ito kung gusto mong buksan ulit.")
-        time.sleep(5)
-        return
-    cfg = load_config(here)
-    print(f"PrimeOne TPL Smart Encoder bersyon {VERSION}")
-    self_update(cfg, here, entry="primeone_encoder.py")
-    try:
-        cfg = setup_primeone(here, cfg)
-    except (EOFError, KeyboardInterrupt):
-        return
-    q = TplQueue(cfg["erp_url"], cfg["runner_token"], cfg["primeone_runner_id"])
+def make_logger(here: Path, log_print=print, prefix: str = ""):
     log_dir = here / "logs"
     log_dir.mkdir(exist_ok=True)
-    log_file = log_dir / f"primeone_{datetime.now():%Y%m%d}.log"
 
     def log(msg: str):
-        line = f"{datetime.now():%H:%M:%S} {msg}"
-        print(line)
-        with open(log_file, "a", encoding="utf-8") as f:
-            f.write(line + "\n")
+        line = f"{datetime.now():%H:%M:%S} {prefix}{msg}"
+        try:
+            log_print(line)
+        except Exception:
+            pass
+        try:
+            with open(log_dir / f"primeone_{datetime.now():%Y%m%d}.log", "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except OSError:
+            pass
+    return log
 
+
+def run_queue(here: Path, q: TplQueue, log, inline: bool = False):
+    """Kinukuha sa ERP ang TPL na para sa PC na ito, isa-isa. Walang browser habang naghihintay.
+    inline=True: tumatakbo sa loob ng Smart Encoder (run.bat); ang STOP ay hindi nagsasara ng program."""
+    log_dir = here / "logs"
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
         # Walang browser hangga't walang Encode: bubukas lang ang PrimeOne kapag pinindot ang Encode sa ERP
@@ -607,17 +608,18 @@ def main():
                     continue
                 waiting = False
                 idle_since = None
-                if ctx is None or page is None or page.is_closed():
-                    close_browser()
-                    ctx = launch(pw, here)
-                    if ctx is None:
-                        q.result(item["id"], "ERROR", "Hindi mabuksan ang browser sa PC na ito (i-install ang Google Chrome).")
-                        log("[X] Hindi mabuksan ang browser. I-install ang Google Chrome.")
-                        time.sleep(POLL_SECONDS * 3)
-                        continue
-                    page = ctx.pages[0] if ctx.pages else ctx.new_page()
-                    po = PrimeOne(page, log)
+                BUSY.add(item["id"])
                 try:
+                    if ctx is None or page is None or page.is_closed():
+                        close_browser()
+                        ctx = launch(pw, here)
+                        if ctx is None:
+                            q.result(item["id"], "ERROR", "Hindi mabuksan ang browser sa PC na ito (i-install ang Google Chrome).")
+                            log("[X] Hindi mabuksan ang browser. I-install ang Google Chrome.")
+                            time.sleep(POLL_SECONDS * 3)
+                            continue
+                        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                        po = PrimeOne(page, log)
                     po.ensure_login()
                     process(po, q, item)
                 except StopAll as e:
@@ -627,25 +629,80 @@ def main():
                         log(f"Isinara ang browser: {item.get('customerName', '')}")
                         close_browser()
                         continue
+                    if inline:
+                        # Sa loob ng Smart Encoder: STOP = itigil ang TPL na ito lang (hindi ibabalik sa pila)
+                        q.result(item["id"], "ERROR", "Itinigil sa STOP; i-Encode ulit sa ERP kapag handa na.")
+                        log(f"Itinigil (STOP): {item.get('customerName', '')}")
+                        close_browser()
+                        continue
                     q.result(item["id"], "QUEUED", "Itinigil ang program; ibinalik sa pila")
                     raise
                 except Exception as e:
-                    msg = str(e).splitlines()[0][:300]
+                    msg = str(e).splitlines()[0][:300] if str(e) else type(e).__name__
                     log(f"ERROR: {msg}")
                     try:
                         page.screenshot(path=str(log_dir / f"primeone_error_{datetime.now():%H%M%S}.png"))
                     except Exception:
                         pass
-                    q.result(item["id"], "ERROR", msg)
+                    try:
+                        q.result(item["id"], "ERROR", msg)
+                    except Exception:
+                        pass
+                finally:
+                    BUSY.discard(item["id"])
                 idle_since = time.time()
-        except (StopAll, KeyboardInterrupt) as e:
-            print("Itinigil:", e)
         finally:
             close_browser()
+
+
+def start_in_background(pc_runner_id: str, cfg: dict, here: Path, log_print=print) -> bool:
+    """PrimeOne (TPL) sa loob ng Smart Encoder: kasama na sa run.bat, walang hiwalay na window.
+    Runner ID = "<PC ID>-TPL", kaya ang Encode na pinindot sa ERP ng PC na ito ay dito lang mapupunta."""
+    import threading
+    if not hold_single_instance(here):
+        log_print("PrimeOne (TPL): bukas na sa ibang window (run-primeone.bat); hindi na sinimulan dito.")
+        return False
+    log = make_logger(here, log_print, "[TPL] ")
+    q = TplQueue(cfg["erp_url"], cfg["runner_token"], f"{pc_runner_id}-TPL")
+
+    def worker():
+        while True:  # kapag may hindi inaasahang error, magsisimula ulit pagkalipas ng ilang segundo
             try:
-                (here / "primeone.lock").unlink()
-            except OSError:
-                pass
+                run_queue(here, q, log, inline=True)
+            except Exception as e:
+                log(f"Nag-restart ang PrimeOne dahil sa error: {str(e).splitlines()[0][:200] if str(e) else e}")
+            time.sleep(10)
+
+    threading.Thread(target=worker, daemon=True, name="primeone").start()
+    return True
+
+
+def main():
+    """Lumang paraan (run-primeone.bat): hiwalay na window. Hindi na kailangan: kasama na ito sa run.bat."""
+    here = Path(__file__).resolve().parent
+    if not hold_single_instance(here):
+        print("Bukas na ang PrimeOne TPL encoder (sa Smart Encoder o sa ibang window). Isara ito kung gusto mong buksan ulit.")
+        time.sleep(5)
+        return
+    cfg = load_config(here)
+    print(f"PrimeOne TPL Smart Encoder bersyon {VERSION}")
+    self_update(cfg, here, entry="primeone_encoder.py")
+    try:
+        cfg = setup_primeone(here, cfg)
+    except (EOFError, KeyboardInterrupt):
+        return
+    pc = str(cfg.get("runner_id") or "").strip()
+    q = TplQueue(cfg["erp_url"], cfg["runner_token"], f"{pc}-TPL" if pc else cfg["primeone_runner_id"])
+    try:
+        run_queue(here, q, make_logger(here))
+    except (StopAll, KeyboardInterrupt) as e:
+        print("Itinigil:", e)
+    finally:
+        try:
+            (here / "primeone.lock").unlink()
+        except OSError:
+            pass
+
 
 if __name__ == "__main__":
     main()

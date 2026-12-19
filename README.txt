@@ -38,10 +38,9 @@ program na; hindi na ito itinatanong.
 -------------------------
 Pagkatapos ng install (o sa unang takbo ng bagong version), may "Smart Encoder" na sa Desktop na may
 logo ng Primadz. I-double-click ito sa halip na ang run.bat. Ginagawa ito mismo ng program sa PC, kaya
-walang babala ng Windows. Sa PC na nakatoka sa TPL, itatanong nang isang beses kung isasabay ang
-PrimeOne: kapag "y", isang pindot lang ay bubukas ang PNP at ang PrimeOne (hiwalay na window).
-Isang PrimeOne window lang bawat PC; kapag bukas na, hindi na magbubukas ng isa pa.
-(Para baguhin ang sagot: sa config.json, "run_primeone": true o false.)
+walang babala ng Windows. Kasama na rin ang PrimeOne (TPL) sa iisang program na ito sa BAWAT PC:
+walang hiwalay na window at walang tanong. Bubukas lang ang PrimeOne browser kapag may Encode ng TPL
+na pinindot sa ERP ng PC na ito. (Para patayin sa isang PC: sa config.json, "primeone_off": true.)
 
 
 ARAW-ARAW NA PAGGAMIT
@@ -132,10 +131,12 @@ Chrome. Sa Chrome: mag-login > Transaction History > Pay > LandBank > QR. Pagkab
 bumalik sa panel at pindutin ang DONE. Gumagana ang GCash sa browser ng program.
 
 
-PRIMEONE TPL ENCODER (run-primeone.bat)
+PRIMEONE TPL ENCODER (kasama sa run.bat)
 ---------------------------------------
-Para sa TPL Insurance (primeone.com.ph). ISANG PC lang ang gagamit nito sa isang pagkakataon.
-1. I-double-click ang run-primeone.bat. Sa unang takbo, itatanong ang pangalan ng PC.
+Para sa TPL Insurance (primeone.com.ph). Tumatakbo sa loob ng Smart Encoder sa bawat PC (2026.12.5.17).
+Ang Encode na pinindot sa ERP ng isang PC ay sa PrimeOne ng PC na iyon lang mapupunta. Mag-usap ang
+mga encoder kung sino ang gagawa ng TPL, para doon mag-login ang PrimeOne account.
+1. Buksan lang ang Smart Encoder (run.bat o ang icon sa Desktop). Hindi na kailangan ang run-primeone.bat.
 2. WALANG browser habang naghihintay. Sa ERP: Printing and Insurance Services > TPL POS and Database >
    pindutin ang Encode ng client. Saka lang bubukas ang PrimeOne at diretso sa automation.
 3. Kung kailangang mag-login: ang ENCODER ang magta-type ng username at password, sasagot ng reCAPTCHA

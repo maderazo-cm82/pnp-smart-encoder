@@ -134,6 +134,13 @@
 - ERP: dropdown na ng PrimeOne ang Vehicle Type, LTO MV Type (depende sa Vehicle Type) at Body Type; ang contact number ay 11 digits na nagsisimula sa 09.
 - Hindi pa nasusubukan: ang pagpili ng totoong COC at ang Submit (gagawin sa unang totoong customer, kasama ang encoder).
 
+## PRIMEONE SA BAWAT PC, KASAMA SA RUN.BAT (2026-12-19, bersyon 2026.12.5.17)
+- **Problema:** walang PC na nagpapatakbo ng PrimeOne (zero `/api/tpl-runner/claim` sa ERP logs). Bumubukas lang ito kapag "y" ang sagot sa isang beses na tanong (default N) o kapag binuksan ang run-primeone.bat.
+- **Desisyon ni Ian:** puwede sa lahat ng PC (nag-uusap ang mga encoder kung sino ang magla-login sa PrimeOne), at isama sa run.bat.
+- **Ayos:** `primeone_encoder.start_in_background()` ay tumatakbo bilang thread sa loob ng Smart Encoder (gaya ng NBI), runner ID = `<PC ID>-TPL`. Walang tanong; `"primeone_off": true` para patayin. Ang lumang `run_primeone` ay hindi na ginagamit. STOP sa panel = Error sa ERP para sa TPL na iyon (hindi ibinabalik sa pila, para hindi kunin ulit agad). Hindi isinasara ang program habang may TPL na ine-encode (BUSY).
+- **ERP (kasabay):** ang Encode ay may `targetRunnerId` (PC ID ng ERP window, galing sa Smart Encoder) at sa PrimeOne ng PC na iyon lang mapupunta; walang target = kahit anong PC. Bawat PC ay tig-isang TPL sa isang pagkakataon (wala nang `busy` sa claim). May "PrimeOne encoder on this PC: running / not running" sa TPL page.
+- Test: `tests/test_primeone_inline.py`.
+
 ## AYOS: Edit + I-approve sa Encoders Hub (2026-12-01, bersyon 2026.12.1.1)
 - **Bug:** pagkatapos ng Error, in-Edit at in-approve ulit sa Encoders Hub > PNP Auto Encoder, pero hindi tumakbo ang automation hangga't hindi nire-restart ang Smart Encoder.
 - **Sanhi:** tinatandaan ng program ang mga applicant na na-proseso na sa session (para hindi umikot sa error), gamit ang ID lang. Kaya nilalaktawan ang parehong applicant kahit in-approve ulit.

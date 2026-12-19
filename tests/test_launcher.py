@@ -55,8 +55,9 @@ def test_single_primeone_window():
     here = Path(tempfile.mkdtemp())
     assert po.hold_single_instance(here) is True
     assert po.hold_single_instance(here) is False, "second PrimeOne window is refused"
-    with mock.patch("subprocess.Popen") as popen:
-        assert pe.start_primeone_window(here) is False and not popen.called
+    with mock.patch("threading.Thread") as th:
+        assert po.start_in_background("PC1", {"erp_url": "http://x", "runner_token": "t"}, here, lambda m: None) is False
+        assert not th.called, "PrimeOne is not started twice on one PC"
     old = time.time() - 200
     os.utime(here / "primeone.lock", (old, old))
     assert po.hold_single_instance(here) is True, "stale lock (closed window) is taken over"
