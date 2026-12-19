@@ -25,7 +25,7 @@ from pathlib import Path
 import captcha_watch
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.5.16"
+VERSION = "2026.12.5.17"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -3530,7 +3530,7 @@ def resolve_runner_id(cfg: dict, here: Path) -> str:
 
 
 def start_side_window(here: Path, script: str, lock_name: str, label: str) -> bool:
-    """Binubuksan ang ibang encoder (PrimeOne TPL o NBI) sa HIWALAY na window (isang pindot para sa lahat)."""
+    """Binubuksan ang ibang encoder sa HIWALAY na window."""
     import subprocess
     py = sys.executable
     if not (here / script).exists():
@@ -3558,10 +3558,6 @@ def start_side_window(here: Path, script: str, lock_name: str, label: str) -> bo
         return False
 
 
-def start_primeone_window(here: Path) -> bool:
-    return start_side_window(here, "primeone_encoder.py", "primeone.lock", "PrimeOne (TPL)")
-
-
 def start_nbi_window(here: Path) -> bool:
     """NBI encoder: tahimik na naghihintay; bubukas lang ang Chrome kapag may NPC + NBI para sa PC na ito."""
     return start_side_window(here, "nbi_encoder.py", "nbi.lock", "NBI")
@@ -3570,8 +3566,11 @@ def start_nbi_window(here: Path) -> bool:
 def _encoding_now() -> bool:
     if RUN_STATE["busy"] > 0:
         return True
-    nbi = sys.modules.get("nbi_encoder")
-    return bool(nbi is not None and getattr(nbi, "BUSY", None))
+    for name in ("nbi_encoder", "primeone_encoder"):
+        mod = sys.modules.get(name)
+        if mod is not None and getattr(mod, "BUSY", None):
+            return True
+    return False
 
 
 def _taken_over():
@@ -3627,23 +3626,6 @@ def main():
     # Sa likod ginagawa (hindi pinapatagal ang pagbukas ng program kahit mabagal ang PC)
     import threading as _th
     _th.Thread(target=ensure_launcher, args=(here,), daemon=True, name="desktop-launcher").start()
-    # Isang pindot: kasama ang PrimeOne (TPL) sa PC na nakatoka rito (isang beses itatanong)
-    if cfg and "run_primeone" not in cfg and sys.stdin and sys.stdin.isatty():
-        try:
-            ans = input("Patakbuhin din ang PrimeOne (TPL) sa PC na ito? Isang PC lang dapat. [y/N]: ").strip().lower()
-        except (EOFError, KeyboardInterrupt):
-            ans = ""
-        cfg["run_primeone"] = ans in ("y", "yes", "o", "oo")
-        try:
-            import json
-            saved = load_config(here)
-            saved["run_primeone"] = cfg["run_primeone"]
-            (here / "config.json").write_text(json.dumps(saved, indent=2), encoding="utf-8")
-        except Exception:
-            pass
-    if cfg.get("run_primeone") and start_primeone_window(here):
-        print("PrimeOne (TPL): binuksan sa hiwalay na window.")
-
     if not cfg and (here / "config.json").exists() and not xlsx_arg:
         print("[X] May mali sa config.json (tingnan ang mensahe sa itaas). Ayusin ito o burahin para i-setup ulit.")
         return
@@ -3692,6 +3674,15 @@ def main():
                 print(f"NBI: handa na (PC {store.runner_id}); bubukas ang Google Chrome kapag may Encode na NPC + NBI.")
             except Exception as e:
                 print(f"[!] Hindi masimulan ang NBI: {e}")
+        # PrimeOne (TPL): kasama na sa run.bat sa BAWAT PC (desisyon ni Ian 2026-12-19). Walang browser
+        # hangga't walang Encode sa ERP mula sa PC na ito; "primeone_off": true sa config.json para patayin.
+        if not cfg.get("primeone_off"):
+            try:
+                import primeone_encoder
+                if primeone_encoder.start_in_background(store.runner_id, cfg, here):
+                    print(f"PrimeOne (TPL): handa na (PC {store.runner_id}); bubukas ang Chrome kapag may Encode sa TPL.")
+            except Exception as e:
+                print(f"[!] Hindi masimulan ang PrimeOne (TPL): {e}")
         log_dir = here / "logs"
         print(f"Source: ERP ({cfg['erp_url']}) {('branch ' + store.branch) if store.branch else 'lahat ng branch'}")
     else:
