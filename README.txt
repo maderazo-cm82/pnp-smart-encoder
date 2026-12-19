@@ -82,6 +82,14 @@ ERP, at nagse-SAVE PROFILE nang walang pause. Humihinto ito doon; ang cashier an
   - "background_slots": 0 = huwag gamitin sa PC na ito.
 
 
+UMAGANG PAGSUSURI NG MGA WEBSITE
+--------------------------------
+Mula 2026.12.5.16: kapag hindi mabuksan ang isang website (hal. HTTP 500), susubukan ulit pagkalipas ng
+2 minuto at 10 minuto pa. Iuulat lang sa ERP bilang "could not be opened" (hiwalay sa "Changes detected")
+kapag palya pa rin sa 3 subok. Ang Hostinger Webmail na HTTP 403 (hinaharang ang automatic na pag-check)
+ay hindi na iniuulat.
+
+
 KAPAG MAY ERROR
 ---------------
 Hindi isinasara ang browser. Lalabas ang panel na may eksaktong error at apat na button:

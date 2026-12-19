@@ -22,6 +22,7 @@ assert not sw.should_run(utc(2026, 12, 4, 3, 0), {"lastRunDate": "2026-12-04"}),
 assert sw.should_run(utc(2026, 12, 4, 3, 0), {"lastRunDate": "2026-12-03"}), "bagong araw"
 
 PAGE = {"html": ""}
+FLAKY = {"fails": 0}
 
 
 def page_v1(extra_popup=False, fee="160", field=True, button="SIGN IN", years="2026"):
@@ -44,6 +45,11 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/down"):
             self.send_response(503); self.end_headers(); return
+        if self.path.startswith("/blocked"):
+            self.send_response(403); self.end_headers(); return
+        if self.path.startswith("/flaky") and FLAKY["fails"] > 0:
+            FLAKY["fails"] -= 1
+            self.send_response(500); self.end_headers(); return
         body = PAGE["html"].encode()
         self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.end_headers(); self.wfile.write(body)
 
@@ -60,6 +66,9 @@ threading.Thread(target=srv.serve_forever, daemon=True).start()
 URL = f"http://127.0.0.1:{port}/"
 SITE = {"id": "nbi", "name": "NBI Clearance", "pages": [URL]}
 DOWN = {"id": "pnp", "name": "PNP Clearance", "pages": [f"http://127.0.0.1:{port}/down"]}
+FLAKY_SITE = {"id": "pnp", "name": "PNP Clearance", "pages": [f"http://127.0.0.1:{port}/flaky"]}
+BLOCKED = {"id": "webmail", "name": "Hostinger Webmail", "pages": [f"http://127.0.0.1:{port}/blocked"], "blocked_ok": [403]}
+slept = []
 
 logs = []
 posted = []
@@ -70,7 +79,7 @@ state = sw.State(tmp / "state.json")
 def run(sites, runner="HOST-A", now=None, post=None):
     with sync_playwright() as pw:
         b = sw.launch_browser(pw)
-        res = sw.check_all(b, sites=sites, log=logs.append)
+        res = sw.check_all(b, sites=sites, log=logs.append, sleep=slept.append)
         b.close()
     sw.run_daily_check(state, res, runner, post or posted.append, logs.append, sites=sites, now=now)
 
@@ -140,4 +149,23 @@ assert len(posted) == 1 and posted[0]["changes"][0]["kind"] == "ERROR" and ("503
 h1 = posted[0]["hash"]
 run([DOWN], now=utc(2026, 12, 9, 23))
 assert len(posted) == 2 and posted[1]["hash"] != h1, "bagong araw = bagong ulat"
+assert "still down after 3 tries over 12 min" in posted[1]["changes"][0]["text"], posted[1]
+assert slept[-2:] == [120, 600], slept
+
+# 8) Saglit na pag-down (HTTP 500 sa unang subok, maayos sa retry): walang ulat
+posted.clear(); slept.clear()
+PAGE["html"] = page_v1()
+FLAKY["fails"] = 1
+run([FLAKY_SITE], now=utc(2026, 12, 10, 23))
+assert posted == [] and slept == [120] and FLAKY["fails"] == 0, (posted, slept)
+assert f"http://127.0.0.1:{port}/flaky" in state.data["baseline"]["pnp"], "nabuksan sa retry: may baseline"
+FLAKY["fails"] = 2  # palya sa unang 2 subok, maayos sa ika-3
+run([FLAKY_SITE], now=utc(2026, 12, 11, 23))
+assert posted == [] and slept == [120, 120, 600], (posted, slept)
+
+# 9) Webmail: hinaharang ng Hostinger (HTTP 403) = hindi problema, walang retry, walang ulat
+slept.clear()
+run([BLOCKED], now=utc(2026, 12, 12, 23))
+assert posted == [] and slept == [], (posted, slept)
+assert sw.SITES[-1]["id"] == "webmail" and 403 in sw.SITES[-1]["blocked_ok"]
 print("OK: umagang pagsusuri ng mga website")

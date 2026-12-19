@@ -50,3 +50,11 @@ NBI CLEARANCE (NPC + NBI)
 - Encoder: password, reCAPTCHA, SIGN UP, OTP (SMS ng customer), activation link sa email,
   Sign In, SUBMIT sa PROFILE PREVIEW, at ang bayad sa GCash app. Pagkatapos magbayad: PAID.
 - Hindi kailanman nagbabayad ang program. Kailangan ng Google Chrome sa PC.
+
+
+UMAGANG PAGSUSURI NG MGA WEBSITE
+--------------------------------
+Mula 2026.12.5.16: kapag hindi mabuksan ang isang website (hal. HTTP 500), susubukan ulit pagkalipas ng
+2 minuto at 10 minuto pa. Iuulat lang sa ERP bilang "could not be opened" (hiwalay sa "Changes detected")
+kapag palya pa rin sa 3 subok. Ang Hostinger Webmail na HTTP 403 (hinaharang ang automatic na pag-check)
+ay hindi na iniuulat.
