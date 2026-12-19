@@ -20,12 +20,16 @@ from pathlib import Path
 PH_TZ = timezone(timedelta(hours=8))
 START_HOUR = 6  # hindi tatakbo bago mag-6:00 AM (Maynila)
 RETRY_SECONDS = 30 * 60
+# Kapag hindi mabuksan ang page (HTTP 500, timeout, atbp.): susubukan ulit pagkalipas ng 2 min, tapos 10 min pa.
+# Iuulat lang na "down" kapag pumalya pa rin sa lahat ng subok (para hindi lumabas ang saglit na pag-down).
+PAGE_RETRY_DELAYS = (120, 600)
 SITES = [
     {"id": "nbi", "name": "NBI Clearance", "pages": ["https://clearance.nbi.gov.ph/"]},
     {"id": "pnp", "name": "PNP Clearance",
      "pages": ["https://pnpclearance.ph/signin", "https://pnpclearance.ph/register"]},
     {"id": "primeone", "name": "PrimeOne", "pages": ["https://primeone.com.ph/"]},
-    {"id": "webmail", "name": "Hostinger Webmail", "pages": ["https://webmail.hostinger.com/"]},
+    # Hinaharang ng Hostinger ang automatic na pag-check (laging HTTP 403 kahit maayos): hindi problema.
+    {"id": "webmail", "name": "Hostinger Webmail", "pages": ["https://webmail.hostinger.com/"], "blocked_ok": [403]},
 ]
 
 # Sa loob ng page: kinukuha ang fingerprint. Mga popup: binabasa muna ang title + text, saka isinasara (para lumabas ang susunod).
@@ -223,37 +227,95 @@ def launch_browser(pw):
     return None
 
 
-def check_all(browser, sites=SITES, log=print) -> dict:
-    """{site_id: {"fps": {url: fingerprint}, "errors": [text]}}. Hindi nagsa-submit ng kahit ano."""
-    results = {}
-    for site in sites:
-        fps, errors = {}, []
-        ctx = browser.new_context(viewport={"width": 1366, "height": 900})
+def _open_page(ctx, url: str, blocked_ok=()):
+    """("ok", fingerprint) | ("blocked", None) | ("error", text). Hindi nagsa-submit ng kahit ano."""
+    page = ctx.new_page()
+    seen = {"status": 0}
+
+    def on_response(r):
         try:
-            for url in site["pages"]:
-                page = ctx.new_page()
-                try:
-                    resp = page.goto(url, wait_until="domcontentloaded", timeout=60000)
-                    status = resp.status if resp else 0
-                    if status >= 400 or status == 0:
-                        errors.append(f"{url} returned HTTP {status}")
-                        continue
-                    page.wait_for_timeout(3500)  # React: hintayin ang render
-                    fps[url] = fingerprint_page(page)
-                except Exception as e:
-                    errors.append(f"{url} could not be opened: {str(e).splitlines()[0][:120]}")
-                finally:
-                    try:
-                        page.close()
-                    except Exception:
-                        pass
-        finally:
-            try:
-                ctx.close()
-            except Exception:
-                pass
+            if r.request.resource_type == "document" and r.frame == page.main_frame:
+                seen["status"] = r.status
+        except Exception:
+            pass
+
+    page.on("response", on_response)
+    try:
+        try:
+            resp = page.goto(url, wait_until="domcontentloaded", timeout=60000)
+        except Exception:
+            # Walang laman ang error page (hal. 403/503 na walang body): may HTTP status pa rin sa response
+            if seen["status"] >= 400:
+                resp = None
+            else:
+                raise
+        status = resp.status if resp else seen["status"]
+        if status in blocked_ok:
+            return "blocked", None
+        if status >= 400 or status == 0:
+            return "error", f"{url} returned HTTP {status}"
+        page.wait_for_timeout(3500)  # React: hintayin ang render
+        return "ok", fingerprint_page(page)
+    except Exception as e:
+        return "error", f"{url} could not be opened: {str(e).splitlines()[0][:120]}"
+    finally:
+        try:
+            page.close()
+        except Exception:
+            pass
+
+
+def _check_pages(browser, site: dict, urls: list[str]) -> tuple[dict, dict]:
+    """({url: fingerprint}, {url: error text}) para sa mga `urls` ng isang site."""
+    fps, errors = {}, {}
+    ctx = browser.new_context(viewport={"width": 1366, "height": 900})
+    try:
+        for url in urls:
+            kind, val = _open_page(ctx, url, tuple(site.get("blocked_ok", ())))
+            if kind == "ok":
+                fps[url] = val
+            elif kind == "error":
+                errors[url] = val
+    finally:
+        try:
+            ctx.close()
+        except Exception:
+            pass
+    return fps, errors
+
+
+def check_all(browser, sites=SITES, log=print, retry_delays=PAGE_RETRY_DELAYS, sleep=time.sleep) -> dict:
+    """{site_id: {"fps": {url: fingerprint}, "errors": [text]}}. Hindi nagsa-submit ng kahit ano.
+    Ang mga page na hindi nabuksan ay sinusubukan ulit (retry_delays segundo ang pagitan); ang natitirang palya lang
+    ang nagiging "errors"."""
+    results, failed = {}, {}
+    for site in sites:
+        fps, errors = _check_pages(browser, site, list(site["pages"]))
         results[site["id"]] = {"fps": fps, "errors": errors}
-        log(f"Site check {site['name']}: {len(fps)} page(s), {len(errors)} problem(s)")
+        if errors:
+            failed[site["id"]] = site
+    tries = 1
+    for delay in retry_delays:
+        if not failed:
+            break
+        log(f"Site check: {', '.join(s['name'] for s in failed.values())} could not be opened. Retrying in {delay // 60 or 1} min.")
+        sleep(delay)
+        tries += 1
+        for sid, site in list(failed.items()):
+            res = results[sid]
+            fps, errors = _check_pages(browser, site, list(res["errors"]))
+            res["fps"].update(fps)
+            res["errors"] = errors
+            if not errors:
+                del failed[sid]
+    total_wait = sum(retry_delays[:tries - 1])
+    for site in sites:
+        res = results[site["id"]]
+        errs = list(res["errors"].values())
+        if errs and tries > 1:
+            errs = [f"{e} (still down after {tries} tries over {max(1, total_wait // 60)} min)" for e in errs]
+        res["errors"] = errs
+        log(f"Site check {site['name']}: {len(res['fps'])} page(s), {len(errs)} problem(s)")
     return results
 
 

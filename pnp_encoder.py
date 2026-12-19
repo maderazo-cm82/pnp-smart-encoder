@@ -25,7 +25,7 @@ from pathlib import Path
 import captcha_watch
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.5.15"
+VERSION = "2026.12.5.16"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
