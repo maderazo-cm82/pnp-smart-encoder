@@ -1,5 +1,5 @@
 """PNP: may account na ang email pero iba ang password ("Invalid email or password").
-Forgot Password → webmail (all.mail@primadz.com) → hanapin ang email ng applicant, suriin ang email at pangalan →
+Forgot Password → webmail (online@primadz.com) → hanapin ang email ng applicant, suriin ang email at pangalan →
 "Click here to change your password" → office password → login ulit → tuloy hanggang sa schedule."""
 import copy, sys, threading, tempfile
 from http.server import HTTPServer
@@ -98,7 +98,7 @@ print("clicks:", ta.CLICKS, "| panels:", panels, "| stages:", stages, "| mail us
 kinds = [c.split("&")[0] for c in ta.CLICKS]
 assert "exists" in kinds and "forgot" in kinds and "changed" in kinds, kinds
 assert "forgot&e=dup.client%40primadz.com" in ta.CLICKS, "Forgot Password gamit ang email galing ERP"
-assert SEEN_PW["mail"] == ("all.mail@primadz.com", rec.get("Password")), "webmail: all.mail + office password"
+assert SEEN_PW["mail"] == ("online@primadz.com", rec.get("Password")), "webmail: online + office password"
 assert SEEN_PW["new"] == rec.get("Password"), "bagong password = office password"
 assert not panels, "napalitan ang password: walang pause na kailangan"
 assert stages[-1] == "APPOINTMENT_SAVED", stages

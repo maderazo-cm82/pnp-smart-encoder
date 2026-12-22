@@ -25,7 +25,7 @@ from pathlib import Path
 import captcha_watch
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.5.18"
+VERSION = "2026.12.5.19"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -61,6 +61,7 @@ STOP_EVENT = threading.Event()
 CAPTCHA_ALERT = True  # config "captcha_alert": huminto + alerto kapag may CAPTCHA (encoder ang sasagot)
 RUN_STATE = {"busy": 0, "takeover": False}  # busy: ilang applicant ang bukas; takeover: pinalitan ng bagong bukas
 LOG_LOCK = threading.Lock()
+WEBMAIL_LOCK = threading.Lock()  # isa-isang password reset bawat PC (nagla-lock ang Hostinger webmail sa sabay-sabay na login)
 
 
 class StopAll(Exception):
@@ -1314,6 +1315,7 @@ class Encoder:
             took = time.time() - self._t_last
             detail = f"{detail} (+{took:.1f}s)".strip()
         self._t_last = time.time()
+        self._last_step = step
         if took is not None and hasattr(self.book, "report_timing"):
             try:
                 self.book.report_timing(step, result, took)
@@ -1844,10 +1846,21 @@ class Encoder:
         page.wait_for_selector("#civilstatus")
         self.dismiss_2fa(page)
         before = self.snapshot_form(page)  # blangko kapag bagong account, kaya walang lalabas
+        same_person = self.background and self.same_person(page, rec)
+        if self.background and getattr(self, "has_record", False) and not same_person:
+            raise NeedsStaff("Existing PNP account: the name or birth date on it does not match this customer "
+                             "(or could not be read). Nothing was changed on the profile")
         expect: list[tuple[str, str, str, str]] = []  # (selector, label, kind, expected text)
+
+        def keep_old(sel, value) -> bool:
+            """Background: walang encoder na sumusuri, kaya hindi binubura ang laman ng lumang account kapag blangko
+            sa ERP (hal. magulang/asawa, na hindi itinatanong sa QR form ng PNP)."""
+            return self.background and not value and bool((before.get(sel.lstrip("#")) or "").strip())
 
         def S(sel, text, label, required=True):
             """Pumili sa dropdown; kapag blangko at optional, ibalik sa walang pinili."""
+            if not required and keep_old(sel, text):
+                return
             if text:
                 self.select_text(page, sel, text, label)
             elif not required:
@@ -1861,6 +1874,8 @@ class Encoder:
                 return
             if loc.first.is_disabled():
                 return  # naka-lock ng site (hal. pangalan)
+            if keep_old(sel, value):
+                return
             loc.first.fill(value or "")
             expect.append((sel, label, "text", value or ""))
 
@@ -1948,8 +1963,6 @@ class Encoder:
         unresolved = self.verify_profile(page, rec, expect, pause_instead=has_record)
 
         if self.background:
-            if has_record:
-                raise NeedsStaff("Customer already has a PNP account")
             if unresolved:
                 raise NeedsStaff("Site does not match the ERP: " + ", ".join(l for l, _, _ in unresolved)[:160])
             if rec.is_ftjs:
@@ -1994,11 +2007,12 @@ class Encoder:
                          + "<br>".join(f"{esc(f)}: {esc(r)}" for f, r in site_fix)
                          + '<br>Piliin ang tamang laman sa site, tapos pindutin ang <b>SAVE PROFILE</b>. '
                          'Itatama rin ng program ang ERP para hindi na mag-error sa susunod.</div>') + diff_html
-        if self.background and (diffs or site_fix):
-            raise NeedsStaff("Program could not fill: " + ", ".join(
-                [l for l, _, _ in diffs] + [f for f, _ in site_fix])[:160])
+        if self.background and site_fix:
+            raise NeedsStaff("Program could not fill: " + ", ".join(f for f, _ in site_fix)[:160])
+        if self.background and diffs and not same_person:
+            raise NeedsStaff("The PNP profile already has other details: " + ", ".join(l for l, _, _ in diffs)[:160])
         # Laging may pause kapag may record na (kahit naka-off ang profile_checkpoint): ang encoder ang pipili ng I-SAVE
-        if self.auto and (self.profile_checkpoint or diffs or has_record or site_fix):
+        if self.auto and not self.background and (self.profile_checkpoint or diffs or has_record or site_fix):
             cp_keys = ["Sex", "Civil Status", "Birth Date", "PWD ID Number", "PWD Category",
                        "First Time Job Seeker", "Nationality", "Birth Place", "House No/Building/Street",
                        "Province", "City/Municipality", "Barangay", "Mobile Number", "Height (cm)",
@@ -2125,6 +2139,11 @@ class Encoder:
         self.click_ok(page, timeout=2)
         self.dismiss_2fa(page)
         self.log(rec, "Profile", "OK")
+        if self.background and (has_record or diffs):
+            # Walang tumingin bago na-save: sabihin sa staff kung ano ang napalitan sa lumang account
+            changed = ", ".join(l for l, _, _ in diffs)
+            rec.data["Remarks / Error"] = ("Existing PNP account updated. "
+                                           + (f"Changed: {changed}" if changed else "No old details were changed"))[:500]
         self.book.write(rec, **{"Status": "Profile Saved", "Encoder": self.encoder,
                                  "Approved At": datetime.now(PH_TZ).strftime("%Y-%m-%d %H:%M")})
 
@@ -2138,6 +2157,30 @@ class Encoder:
       });
       return out;
     }"""
+
+    IDENTITY_JS = r"""() => [...document.querySelectorAll('input, select, textarea')]
+        .filter(e => (e.disabled || e.readOnly) && !['hidden', 'password', 'checkbox', 'radio'].includes(e.type))
+        .map(e => e.tagName === 'SELECT' ? ((e.selectedOptions[0] || {}).text || '') : (e.value || ''))
+        .map(v => v.trim()).filter(Boolean)"""
+
+    def same_person(self, page, rec: Record) -> bool:
+        """Sa customer ba talaga ang nabuksang account? Dapat tugma ang Given Name, Surname at Birth Date na naka-lock
+        sa profile page (galing sa registration). Magkakapareho ang office email ng magkaibang tao kapag pareho ang
+        apelyido, mga inisyal at taon ng kapanganakan. Kapag hindi mabasa ang mga ito, HINDI ang sagot."""
+        import webmail as wm
+        bd = rec.birthdate
+        given, surname = wm.norm_name(rec.get("Given Name")), wm.norm_name(rec.get("Surname"))
+        if not (bd and given and surname):
+            return False
+        try:
+            locked = page.evaluate(self.IDENTITY_JS) or []
+        except Exception:
+            return False
+        dates = {bd.strftime(f) for f in ("%Y-%m-%d", "%m/%d/%Y", "%b %d, %Y", "%B %d, %Y")}
+        dates |= {f"{bd:%b} {bd.day}, {bd.year}", f"{bd:%B} {bd.day}, {bd.year}", f"{bd.month}/{bd.day}/{bd.year}"}
+        dates = {d.lower() for d in dates}
+        names = {wm.norm_name(v) for v in locked}
+        return given in names and surname in names and any(v.lower() in dates for v in locked)
 
     def snapshot_form(self, page) -> dict:
         """Binabasa ang DATING laman ng profile (registered na) bago palitan ng program."""
@@ -2233,6 +2276,9 @@ class Encoder:
             self.click_ok(page, timeout=2)
             if self.reset_password(page, rec):
                 ok, err = self.try_login(page, rec, timeout=40)
+        if not ok and self.background:
+            raise NeedsStaff("Email already has a PNP account and the program could not sign in "
+                             f"(stopped at: {getattr(self, '_last_step', 'Login')})")
         if not ok:
             suggestion = alt_email_for(rec.get("Email"), rec.birthdate) or ""
             if suggestion.lower() == rec.get("Email").lower():
@@ -2281,7 +2327,18 @@ class Encoder:
     def reset_password(self, page, rec: Record) -> bool:
         """Forgot Password ng pnpclearance.ph → email sa online@primadz.com (webmail, catch-all) → sinusuri ang
         email at pangalan kung tugma sa ERP → "Click here to change your password" → office password.
-        True kapag napalitan. Ang password ay hindi ini-log."""
+        True kapag napalitan. Ang password ay hindi ini-log. Isa-isa lang bawat PC (WEBMAIL_LOCK)."""
+        if self.background and not rec.get("Email").lower().endswith("@primadz.com"):
+            self.log(rec, "Forgot Password", "hindi office email", "hindi mababasa ang reset email")
+            return False
+        while not WEBMAIL_LOCK.acquire(timeout=1):
+            self._stop_only(page)
+        try:
+            return self._reset_password(page, rec)
+        finally:
+            WEBMAIL_LOCK.release()
+
+    def _reset_password(self, page, rec: Record) -> bool:
         import webmail as wm
         email, pw = rec.get("Email"), rec.get("Password")
         self.status(page, rec, "Pagpalit ng password", "Forgot Password → webmail → office password")
@@ -2816,10 +2873,8 @@ class Encoder:
                             rec.data["Email"] = regular
                             alt = ""
                     if alt or self.is_registered(page, rec):
-                        if self.background:
-                            raise NeedsStaff("Customer already has a PNP account"
-                                             + (f" (alternate email {alt})" if alt else ""))
-                        # Registered na: walang bagong account; ia-update ang profile (laging may pause bago i-save)
+                        # Registered na: walang bagong account; ia-update ang profile (may pause bago i-save; sa
+                        # background ay walang pause, pero dapat tugma ang pangalan at birth date: same_person)
                         self.has_record = True
                         self.book.write(rec, **{"Status": "Account Created", "Encoder": self.encoder,
                                                  "Remarks / Error": ("Registered na sa pnpclearance.ph"
@@ -2833,8 +2888,6 @@ class Encoder:
                             step = "Account Created"
                             self.login(page, rec)
                         except EmailExists as ee:
-                            if self.background:
-                                raise NeedsStaff("Email already has a PNP account")
                             self.handle_email_exists(page, rec, str(ee))
                             step = "Account Created"
                 elif "/signin" in page.url or page.url == "about:blank":
