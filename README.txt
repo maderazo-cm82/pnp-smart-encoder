@@ -76,7 +76,11 @@ nag-fill up sa Clearance QR form (PNP lang, hindi NBI). Gumagawa ito ng PNP acco
 ERP, at nagse-SAVE PROFILE nang walang pause. Humihinto ito doon; ang cashier ang tutuloy (appointment/bayad).
   - Tumatakbo kahit busy ang 3 window; hindi ito binibilang na "busy" sa POS.
   - ON/OFF, oras at limit bawat araw: ERP > Encoders Hub > QR Customers > Auto-encode settings.
-  - Kapag kailangan ng tao (may PNP account na, First Time Job Seeker, hindi mapunan ang field, CAPTCHA),
+  - May PNP account na (mula 2026.12.5.19): kapag iba ang password, kusang nire-reset sa password ng office
+    (Forgot Password > online@primadz.com), tapos ina-update ang profile nang walang pause. Ginagawa lang ito
+    kapag tugma ang pangalan at birth date sa account; kung hindi, "Needs staff". Hindi binubura ang lumang
+    detalye na blangko sa ERP. Makikita sa QR Customers kung anong mga detalye ang napalitan.
+  - Kapag kailangan ng tao (hindi ma-reset ang password, First Time Job Seeker, hindi mapunan ang field, CAPTCHA),
     hindi ito naghihintay: Error na "Needs staff" sa ERP, at ang encoder ang tatapos.
   - Hiwalay na browser bawat customer; 10 segundo ang pagitan ng pagbukas ng bawat isa.
   - "background_parallel": 3 = ilang sabay (0 hanggang 5). 0 = huwag gamitin sa PC na ito; babaan kapag
