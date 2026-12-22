@@ -25,7 +25,7 @@ from pathlib import Path
 import captcha_watch
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.5.17"
+VERSION = "2026.12.5.18"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -2904,7 +2904,21 @@ class Encoder:
 
 
 BACKGROUND_SLOT_BASE = 100  # slot ng background window (hiwalay sa 0..max_par-1 ng mga nakikitang window)
-BACKGROUND_POLL_SECONDS = 10
+BACKGROUND_POLL_SECONDS = 10  # isa-isa ang kuha: 10s ang pagitan ng pagbukas ng bawat background window
+BACKGROUND_DEFAULT = 3  # sabay na QR customer bawat PC (config "background_parallel")
+BACKGROUND_MAX = 5
+
+
+def background_slots_from(cfg: dict) -> int:
+    """Ilang sabay na background (QR) window sa PC na ito. Ang lumang "background_slots" (kusang isinulat na 1 ng
+    setup ng 5.15 hanggang 5.17) ay hindi na sinusunod, maliban sa 0 na sadyang pagpatay sa PC na iyon."""
+    if "background_parallel" not in cfg and str(cfg.get("background_slots", "")).strip() == "0":
+        return 0
+    try:
+        n = int(cfg.get("background_parallel", BACKGROUND_DEFAULT) or 0)
+    except (TypeError, ValueError):
+        n = BACKGROUND_DEFAULT
+    return max(0, min(BACKGROUND_MAX, n))
 
 
 def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc, name: str,
@@ -3298,7 +3312,7 @@ def setup_config(here: Path) -> bool:
         "open_erp_window": True,
         "include_errors": False,
         "max_parallel": 3,
-        "background_slots": 1,
+        "background_parallel": 3,
     }
     (here / "config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
     print(f"[OK] Nagawa ang config.json sa {here}")
@@ -3848,11 +3862,11 @@ def main():
             except Exception as e:
                 print(f"[tray] {e}")
             try:
-                bg_slots = max(0, min(2, int(cfg.get("background_slots", 1) or 0)))
+                bg_slots = background_slots_from(cfg)
                 if bg_slots:
-                    print(f"QR AUTO-ENCODE: {bg_slots} naka-minimize na window para sa mga customer mula sa QR form "
+                    print(f"QR AUTO-ENCODE: hanggang {bg_slots} sabay na naka-minimize na window para sa mga customer mula sa QR form "
                           "(hanggang Profile Saved; ON/OFF sa ERP > Encoders Hub > QR Customers). "
-                          "Config: \"background_slots\" (0 = off).")
+                          "Config: \"background_parallel\" (0 = off).")
                 run_parallel(store, queue, handled, max_par, watch, make_enc, name, background_slots=bg_slots)
             finally:
                 try:
