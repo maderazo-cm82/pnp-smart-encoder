@@ -27,7 +27,7 @@ import erp_link
 import taskbar_alert
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.5.22"
+VERSION = "2026.12.5.23"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -2723,15 +2723,41 @@ class Encoder:
             '3. Payment (GCash / LandBank)<br>'
             'Pagkatapos ng lahat, pindutin ang <b>DONE</b> para maitala sa ERP na tapos na '
             'at lumipat sa susunod na applicant.</div>'))
-        a = self.own_chrome_loop(page, rec, f"manual{rec.row}", "Ikaw na: schedule → payment", html,
-                                 [{"id": "done", "label": "DONE", "color": "#1a7f37"},
-                                  {"id": "reject", "label": "CANCEL", "color": "#C00000"},
-                                  {"id": "stop", "label": "STOP THIS CLIENT", "color": "#595959"}])
-        if a == "stop":
-            raise StopAll()
-        if a == "reject":
-            raise Rejected("Appointment")
-        self.finish_from_transactions(page, rec)
+        buttons = [{"id": "done", "label": "DONE", "color": "#1a7f37"},
+                   {"id": "reject", "label": "CANCEL", "color": "#C00000"},
+                   {"id": "stop", "label": "STOP THIS CLIENT", "color": "#595959"}]
+        attempt = 0
+        while True:
+            a = self.own_chrome_loop(page, rec, f"manual{rec.row}" + (f"-c{attempt}" if attempt else ""),
+                                     "Ikaw na: schedule → payment", html, buttons)
+            if a == "stop":
+                raise StopAll()
+            if a == "reject":
+                raise Rejected("Appointment")
+            # DONE: tingnan muna sa Transaction History kung may appointment talaga, para hindi maging
+            # "QR Ready" sa ERP ang customer na wala pang appointment / QR (2026-12-23).
+            tx = self.saved_appointment(page)
+            if tx:
+                self.finish_from_transactions(page, rec, tx=tx)
+                return
+            attempt += 1
+            self.log(rec, "Appointment", "DONE pero walang appointment", "hindi itinala sa ERP")
+            html = re.sub(r'<div id="no-appt".*?</div>', "", html) + (
+                '<div id="no-appt" style="background:#FDE7E9;color:#8A1C1C;padding:8px;border-radius:6px;'
+                'margin-top:6px"><b>No appointment found on the PNP site yet.</b> Transaction History has no '
+                'current appointment for this account, so it was NOT marked done in the ERP. Save the appointment '
+                '(and get the payment QR), then press DONE again.</div>')
+
+    def saved_appointment(self, page) -> dict | None:
+        """Ang kasalukuyang appointment (ngayon o sa hinaharap) sa Transaction History ng account na ito, o None."""
+        try:
+            page.goto(f"{BASE}/viewTransaction", wait_until="domcontentloaded")  # laging bago (reload)
+            page.wait_for_timeout(1500)
+            txs = current_transactions(parse_transactions(page.inner_text("body")), datetime.now(PH_TZ).date())
+        except Exception as e:
+            print(f"[!] Hindi mabasa ang Transaction History: {e}")
+            return None
+        return txs[0] if txs else None
 
     CHROME_BUTTONS = [
         {"id": "chrome", "label": "OPEN IN MY CHROME (LandBank)", "color": "#11998e"},
@@ -2909,16 +2935,20 @@ class Encoder:
             raise StopAll()
         return a
 
-    def finish_from_transactions(self, page, rec: Record, note: str = ""):
+    def finish_from_transactions(self, page, rec: Record, note: str = "", tx: dict | None = None):
         """TAPOS NA: itinatala sa ERP na tapos na ang encode. Hindi na binabasa ang Reference # at Appointment
         (desisyon 2026-12-01: hindi na ito kailangan sa ERP), kaya agad nakakalipat sa susunod na applicant."""
         self.log(rec, "Appointment", "TAPOS NA", note or "pinindot ng encoder")
-        self.book.write(rec, **{
+        vals = {
             "Status": "Appointment Saved",
             "Encoder": self.encoder,
             "Approved At": datetime.now(PH_TZ).strftime("%Y-%m-%d %H:%M"),
             "Remarks / Error": note,
-        })
+        }
+        if tx:  # nakita sa Transaction History: itala rin ang Reference # at appointment
+            vals.update({"Reference #": tx.get("reference") or "", "Appointment Date": tx.get("appointment") or "",
+                         "Amount To Pay": tx.get("amount") or "", "Payment Status": tx.get("status") or "PENDING"})
+        self.book.write(rec, **vals)
         return None
 
     def stopped(self, rec: Record, step: str, why):
