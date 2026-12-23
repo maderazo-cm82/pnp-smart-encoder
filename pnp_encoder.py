@@ -23,10 +23,11 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import captcha_watch
+import erp_link
 import taskbar_alert
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.5.20"
+VERSION = "2026.12.5.21"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -3178,7 +3179,7 @@ def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc,
                 print(f"Naghihintay ng applicant mula sa POS (bawat {watch or 3}s). Ctrl+C para huminto.")
                 waiting_msg = True
             refresh_erp_user(store)
-            store.heartbeat(getattr(store, "erp_user", "") or name, busy=busy > 0)
+            store.heartbeat(getattr(store, "erp_user", "") or ("" if ERP_USER_HOOK else name), busy=busy > 0)
             if hasattr(store, "check_online") and time.time() - getattr(store, "_last_check", 0) > 60:
                 store._last_check = time.time()
                 msg = store.check_online()
@@ -3209,6 +3210,7 @@ ERP_LOGIN_JS = """() => { try {
 
 SET_THIS_PC_JS = """(rid) => { try {
   if (localStorage.getItem('primadz_pnp_this_pc_runner') !== rid) localStorage.setItem('primadz_pnp_this_pc_runner', rid);
+  localStorage.setItem('primadz_pnp_this_pc_source', 'smart-encoder');  // sigurado ang PC ID dito (hindi luma)
   return true; } catch (e) { return false; } }"""
 
 
@@ -3248,9 +3250,10 @@ def refresh_erp_user(store):
         u = ERP_USER_HOOK()
     except Exception:
         return
-    if u and u != getattr(store, "erp_user", ""):
+    if u != getattr(store, "erp_user", ""):
         store.erp_user = u
-        print(f"Naka-link sa ERP account: {u} (pareho ng naka-login sa ERP)")
+        print(f"Naka-link sa ERP account: {u} (pareho ng naka-login sa ERP)" if u else
+              "Nag-logout sa ERP: walang naka-link na account hanggang may mag-login.")
 
 
 def _tell_nbi_pnp_open(n: int) -> None:
@@ -3973,9 +3976,14 @@ def main():
         if erp_from_window:
             global ERP_USER_HOOK
 
+            account = erp_link.Account()
+            erp_link.start(cfg["erp_url"], account, lambda: store.runner_id, VERSION)
+
             def _erp_user_hook():
+                if erp_ctx is None:
+                    return account.current or store.erp_user
                 set_erp_this_pc(erp_ctx, getattr(store, "runner_id", ""))  # pagkatapos ng login/reload ng ERP
-                return erp_login_email(erp_ctx)
+                return account.window(erp_login_email(erp_ctx))
             ERP_USER_HOOK = _erp_user_hook
             if erp_ctx is None:
                 print("[!] Hindi mabuksan ang ERP window.")
@@ -3989,17 +3997,15 @@ def main():
                     print(f"Naka-link sa ERP account: {store.erp_user}")
             else:
                 if not erp_login_email(erp_ctx):
-                    print("Mag-login sa ERP (window sa kaliwa). Ang naka-login doon ang gagamitin dito.")
+                    print("Mag-login sa ERP (window sa kaliwa o sa karaniwang Chrome). Ang naka-login doon ang gagamitin dito.")
                 while not store.erp_user:
-                    store.erp_user = erp_login_email(erp_ctx)
+                    store.erp_user = _erp_user_hook()
                     if not store.erp_user:
                         try:
                             erp_ctx.pages[0].wait_for_timeout(1500)
                         except Exception:
                             time.sleep(1.5)
                 print(f"Naka-link sa ERP account: {store.erp_user} (pareho ng naka-login sa ERP)")
-            if store.erp_user:
-                name = store.erp_user
         # ERP lang ang bukas sa simula; ang window ng PNP ay bubukas lang kapag may Encode (isa bawat applicant)
         if getattr(store, "claim_supported", False):
             if max_par > 1:

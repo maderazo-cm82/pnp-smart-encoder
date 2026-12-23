@@ -24,14 +24,18 @@ with sync_playwright() as pw:
 
     class S: erp_user = "olvis.m95@primadz.com"
     st = S()
-    pe.ERP_USER_HOOK = lambda: pe.erp_login_email(ctx)
+    account = pe.erp_link.Account()
+    pe.ERP_USER_HOOK = lambda: account.window(pe.erp_login_email(ctx))
     pg.evaluate("() => localStorage.setItem('primadz_auth_session_v1', JSON.stringify({employeeId: 'e2', email: 'ramos.j95@primadz.com', expiresAt: Date.now() + 3600e3}))")
     pe.refresh_erp_user(st)
     assert st.erp_user == "ramos.j95@primadz.com", "nagpalit ng naka-login sa ERP: sumusunod"
     pg.evaluate("() => localStorage.setItem('primadz_auth_session_v1', JSON.stringify({employeeId: 'e2', email: 'x@primadz.com', expiresAt: Date.now() - 1000}))")
     assert pe.erp_login_email(ctx) == "", "expired na session: hindi gagamitin"
     pe.refresh_erp_user(st)
-    assert st.erp_user == "ramos.j95@primadz.com", "walang naka-login: hindi binubura ang dati"
+    pe.refresh_erp_user(st)
+    assert st.erp_user == "ramos.j95@primadz.com", "saglit na blangko (reload): hindi binubura ang dati"
+    pe.refresh_erp_user(st)
+    assert st.erp_user == "", "nag-logout: hindi na naka-link sa PC na ito (Ian, 2026-12-23)"
     b.close()
 srv.shutdown()
 print("PASS test_erp_login")
