@@ -34,6 +34,8 @@ def wf(page, done, key, title, html, buttons, poll=0.5):
     if key.startswith("profcp"):
         return "save"
     if key.startswith("manual"):
+        # 2026.12.5.23: DONE checks Transaction History, so "save" an appointment on the mock site first
+        tf.CAPTURE.setdefault("appointment", {"chosen": "Dec 31, 2099 8:00 AM to 12:00 PM"})
         return "done"
     return orig(page, done, key, title, html, buttons, poll)
 enc.wait_for = wf

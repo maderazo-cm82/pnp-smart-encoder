@@ -53,8 +53,10 @@ ARAW-ARAW NA PAGGAMIT
 4. Sa schedule, HIHINTO ang program ("NAKA-PAUSE ANG AUTOMATION"). Ang encoder na ang:
      - pipili ng schedule (asul na AM/PM), Next > Next > SAVE APPOINTMENT > Save
      - magbabayad (GCash o LandBank)
-   Pagkatapos, pindutin ang DONE sa panel. Itatala ng program sa ERP na tapos na, at
-   lilipat agad sa susunod na applicant. (Hindi na kinukuha ang Reference # at Appointment.)
+   Pagkatapos, pindutin ang DONE sa panel. Titingnan muna ng program ang Transaction History sa
+   pnpclearance.ph: kapag may appointment na, itatala sa ERP na tapos na (kasama ang Reference # at
+   petsa) at lilipat sa susunod na applicant. Kapag WALA pang appointment, hindi ito itatala (hindi
+   magiging "QR Ready" sa ERP); may pulang paalala, at pindutin ulit ang DONE pagka-save ng appointment.
 5. Sa POS: pagka-Encode, nalilinis agad ang form para sa susunod na customer. Ang in-encode ay
    nasa "pila ng babayaran" sa ibabaw ng Cash/GCash; pindutin ang Pay / Save kapag nagbayad.
 

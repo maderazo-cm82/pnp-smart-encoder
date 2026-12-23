@@ -70,6 +70,8 @@ class H(BaseHTTPRequestHandler):
 
 
 srv = HTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+# DONE (2026.12.5.23) checks Transaction History: the encoder 'saved' an appointment on the mock site
+tf.CAPTURE["appointment"] = {"chosen": "Dec 31, 2099 8:00 AM to 12:00 PM"}
 store = pe.ErpStore(f"http://127.0.0.1:{srv.server_port}", te.TOKEN, "Testpass1234!", runner_id="PC1")
 queue = store.records()
 assert store.claim_supported and queue and queue[0].data["_erp_id"] == "tx-normal"
