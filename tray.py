@@ -2,7 +2,7 @@
 
 Pagbukas ng program: nakatago ang terminal, at may icon sa notification area (tabi ng orasan).
 - I-click ang icon (o "Show terminal") para makita ang terminal; "Hide terminal" para itago ulit.
-- "Quit Smart Encoder": STOP ALL, ipinapakita ulit ang terminal, at isinasara ang program.
+- "Quit Smart Encoder": hinto ang lahat ng client, ipinapakita ulit ang terminal, at isinasara ang program.
 Kailangan ang pystray at Pillow. Kapag wala pa, sinusubukang i-install nang kusa; kapag hindi
 ma-install, hindi itinatago ang terminal (gaya ng dati). Config: "tray": false para i-off.
 """
@@ -160,7 +160,7 @@ def _image(here: Path):
 
 def start(here: Path, cfg: dict, on_quit, title: str = "Smart Encoder") -> bool:
     """Inilalagay ang program sa notification area at itinatago ang terminal. Windows lang.
-    on_quit: tinatawag kapag pinili ang Quit (hal. STOP ALL). Ibinabalik kung naitago ang terminal."""
+    on_quit: tinatawag kapag pinili ang Quit (hinto ang lahat). Ibinabalik kung naitago ang terminal."""
     if not sys.platform.startswith("win") or not _console():
         return False
     set_console_icon(here)
