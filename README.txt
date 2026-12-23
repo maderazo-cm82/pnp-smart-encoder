@@ -71,8 +71,8 @@ SABAY-SABAY NA ENCODE
 Kapag maraming nakapila para sa PC na ito, magbubukas ang program ng HIWALAY na Chromium window para
 sa bawat isa (hanggang 3; config: "max_parallel"). Habang naka-pause ang isa (hal. schedule o bayad),
 tuloy ang iba. Tingnan ang pangalan/email sa asul na panel ng bawat window.
-  - Ang STOP / STOP ALL sa isang window ay humihinto sa LAHAT.
-  - Ang pagsara ng isang window ay para lang sa applicant na iyon (mananatili sa ERP; i-Encode ulit).
+  - Ang STOP THIS CLIENT, error, o pagsara ng isang window ay para sa client na iyon lang; tuloy ang iba.
+    Error ang lalabas sa ERP; i-Encode ulit para ituloy. Para ihinto ang LAHAT: Quit Smart Encoder o Ctrl+C.
   - "max_parallel": 1 = isa-isa (dating takbo).
 
 
@@ -108,7 +108,7 @@ Hindi isinasara ang browser. Lalabas ang panel na may eksaktong error at apat na
   DONE (manual)          itama sa site at tapusin; itatala sa ERP na tapos na
   RETRY                  uulitin ang hakbang (hal. kapag mabagal ang site)
   NEXT APPLICANT         mananatiling Error sa ERP; itama sa ERP at i-Encode ulit
-  STOP                   ihinto lahat
+  STOP                   ihinto ang client na ito lang
 Mga log at screenshot ng error: folder na "logs" (may personal data; huwag i-share).
 
 

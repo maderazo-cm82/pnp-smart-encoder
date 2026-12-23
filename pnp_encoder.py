@@ -27,7 +27,7 @@ import erp_link
 import taskbar_alert
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.5.21"
+VERSION = "2026.12.5.22"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -473,7 +473,7 @@ def _select_html(label: str, options: list[str], cur: str, onchange: str = "") -
             + "".join(opts) + "</select>")
 
 
-# Malaking SAVE PROFILE sa checkpoint panel (nasa body, sa ibabaw ng alternate email; buong lapad gaya ng STOP ALL)
+# Malaking SAVE PROFILE sa checkpoint panel (nasa body, sa ibabaw ng alternate email; buong lapad gaya ng STOP THIS CLIENT)
 SAVE_PROFILE_BTN = ('<button data-act="save" style="display:block;width:100%;box-sizing:border-box;margin-top:8px;'
                     'padding:14px 8px;border:0;border-radius:6px;background:#1a7f37;color:#fff;font-weight:bold;'
                     'font-size:17px;cursor:pointer">SAVE PROFILE</button>')
@@ -999,7 +999,7 @@ PANEL_JS = r"""
     const el = document.createElement('button');
     el.textContent = b.label;
     el.style.cssText = 'flex:1;padding:9px 8px;border:0;border-radius:6px;color:#fff;font-weight:bold;cursor:pointer;background:' + b.color;
-    if (b.id === 'stop') el.style.flexBasis = '100%';  // STOP ALL: sariling hilera, buong lapad
+    if (b.id === 'stop') el.style.flexBasis = '100%';  // STOP THIS CLIENT: sariling hilera, buong lapad
     el.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); window.__pnpAction = b.id; el.textContent = '...'; };
     btns.appendChild(el);
   }
@@ -1307,7 +1307,7 @@ class Encoder:
         def show(st):
             self.panel(page, "captcha", "CAPTCHA - your turn", captcha_watch.banner_html(st)
                        + "Nothing else to press here. After the CAPTCHA, the program continues the same step.",
-                       [{"id": "stop", "label": "STOP ALL", "color": "#595959"}])
+                       [{"id": "stop", "label": "STOP THIS CLIENT", "color": "#595959"}])
 
         keep = (lambda: self.book.heartbeat(self.encoder, busy=True)) if hasattr(self.book, "heartbeat") else None
         return self.captcha_watch(page).wait(page, show, keep, lambda: self._stop_only(page))
@@ -1379,7 +1379,7 @@ class Encoder:
                 self.book.heartbeat(self.encoder, busy=True)
                 last_hb = time.time()
             if STOP_EVENT.is_set():
-                raise StopAll("STOP (pinindot sa isang window)")
+                raise StopAll("Isinasara ang Smart Encoder")
             if page.is_closed():
                 raise StopAll("Isinara ang browser")
             cap = self.captcha_watch(page).poll(page) if CAPTCHA_ALERT else None
@@ -1389,7 +1389,6 @@ class Encoder:
                 self.panel(page, key, title, html, buttons)
             a = self.take_action(page)
             if a == "stop":
-                STOP_EVENT.set()
                 raise StopAll("Pinindot ang STOP")
             if a:
                 return a
@@ -1406,7 +1405,7 @@ class Encoder:
     def std_buttons(self, extra=None):
         b = list(extra or [])
         b.append({"id": "reject", "label": "REJECT (skip)", "color": "#C00000"})
-        b.append({"id": "stop", "label": "STOP ALL", "color": "#595959"})
+        b.append({"id": "stop", "label": "STOP THIS CLIENT", "color": "#595959"})
         return b
 
     def summary_html(self, rec: Record, keys: list[str], note: str = "") -> str:
@@ -1548,16 +1547,15 @@ class Encoder:
                 '<div style="margin-top:8px;color:#2E7D32">Auto mode: naka-approve na sa ERP, '
                 'kaya ang program na ang magki-click ng lahat.</div>')
         self.panel(page, f"auto{rec.row}{step}", "PNP Auto Encoder — AUTO", html,
-                   [{"id": "stop", "label": "STOP ALL", "color": "#595959"}])
+                   [{"id": "stop", "label": "STOP THIS CLIENT", "color": "#595959"}])
         self.captcha_gate(page)  # bago ang bawat hakbang: may CAPTCHA ba?
 
     def _stop_only(self, page):
         if STOP_EVENT.is_set():
-            raise StopAll("STOP (pinindot sa isang window)")
+            raise StopAll("Isinasara ang Smart Encoder")
         if page.is_closed():
             raise StopAll("Isinara ang browser")
         if self.take_action(page) == "stop":
-            STOP_EVENT.set()
             raise StopAll("Pinindot ang STOP")
 
     def check_stop(self, page) -> float:
@@ -2107,11 +2105,11 @@ class Encoder:
             attempt = 0
             while True:
                 reenc_ok = not getattr(self, "_reencoded", False)
-                # SAVE PROFILE: malaking button sa ibabaw ng alternate email (kasing haba ng STOP ALL)
+                # SAVE PROFILE: malaking button sa ibabaw ng alternate email (kasing haba ng STOP THIS CLIENT)
                 cp_buttons = [{"id": "edit", "label": "EDIT", "color": "#E07B00"}]
                 if reenc_ok:
                     cp_buttons.append({"id": "reencode", "label": "RE-ENCODE (new account)", "color": "#5E35B1"})
-                cp_buttons.append({"id": "stop", "label": "STOP ALL", "color": "#595959"})
+                cp_buttons.append({"id": "stop", "label": "STOP THIS CLIENT", "color": "#595959"})
                 body = cp_html
                 if not edited:
                     body += SAVE_PROFILE_BTN
@@ -2709,7 +2707,7 @@ class Encoder:
             return
         a = self.wait_for(page, lambda: False, f"done{rec.row}", "TAPOS — Appointment Saved", done_html,
                           [{"id": "next", "label": "CONTINUE", "color": "#1a7f37"},
-                           {"id": "stop", "label": "STOP ALL", "color": "#595959"}])
+                           {"id": "stop", "label": "STOP THIS CLIENT", "color": "#595959"}])
         if a == "stop":
             raise StopAll()
 
@@ -2728,7 +2726,7 @@ class Encoder:
         a = self.own_chrome_loop(page, rec, f"manual{rec.row}", "Ikaw na: schedule → payment", html,
                                  [{"id": "done", "label": "DONE", "color": "#1a7f37"},
                                   {"id": "reject", "label": "CANCEL", "color": "#C00000"},
-                                  {"id": "stop", "label": "STOP ALL", "color": "#595959"}])
+                                  {"id": "stop", "label": "STOP THIS CLIENT", "color": "#595959"}])
         if a == "stop":
             raise StopAll()
         if a == "reject":
@@ -2776,7 +2774,7 @@ class Encoder:
     def payment_step(self, page, rec: Record, tx: dict):
         info = (f'<div>Reference #: <b style="font-size:16px">{esc(tx["reference"])}</b><br>'
                 f'Appointment: {esc(tx["appointment"])}<br>Amount: <b>₱{esc(tx["amount"])}</b></div>')
-        stop_btn = {"id": "stop", "label": "STOP ALL", "color": "#595959"}
+        stop_btn = {"id": "stop", "label": "STOP THIS CLIENT", "color": "#595959"}
         skip_btn = {"id": "skip", "label": "SKIP (pay later)", "color": "#7F6000"}
         self.log(rec, "Payment", "Checkpoint", tx["reference"])
 
@@ -2906,7 +2904,7 @@ class Encoder:
                           [{"id": "manual", "label": "DONE (manual)", "color": "#1a7f37"},
                            {"id": "retry", "label": "RETRY", "color": "#2F5597"},
                            {"id": "next", "label": "NEXT APPLICANT", "color": "#7F6000"},
-                           {"id": "stop", "label": "STOP ALL", "color": "#595959"}])
+                           {"id": "stop", "label": "STOP THIS CLIENT", "color": "#595959"}])
         if a == "stop":
             raise StopAll()
         return a
@@ -2922,6 +2920,22 @@ class Encoder:
             "Remarks / Error": note,
         })
         return None
+
+    def stopped(self, rec: Record, step: str, why):
+        """STOP o isinara ang window: ang applicant na ito lang ang hihinto. Itinatala sa ERP bilang Error, para hindi
+        kunin nang paulit-ulit at hindi maharangan ang ibang nakapila; Encode ulit sa ERP para ituloy."""
+        what = "Window closed" if "Isinara" in str(why) else "Stopped"
+        if rec.status == "Appointment Saved":  # tapos na ang appointment: hindi ibinabalik sa Error
+            vals = {"Remarks / Error": f"{what} by {self.encoder} before payment was confirmed"}
+        else:
+            vals = {"Remarks / Error": f"[{step}] {what} by {self.encoder}. Press Encode to try again."}
+            if isinstance(self.book, ErpStore):
+                vals["Status"] = "Error"
+        try:
+            self.book.write(rec, **vals)
+        except Exception as e:
+            print(f"[!] Hindi naitala sa ERP ang paghinto: {e}")
+        self.log(rec, step, what, str(why))
 
     def process(self, browser, rec: Record):
         problems = validate(rec)
@@ -3000,7 +3014,9 @@ class Encoder:
                 self.book.write(rec, **vals)
                 self.log(rec, str(e), "Rejected")
                 break
-            except StopAll:
+            except StopAll as e:
+                if not STOP_EVENT.is_set():
+                    self.stopped(rec, step, e)
                 raise
             except Exception as e:
                 shot = self.log_dir / f"error_row{rec.row}_{datetime.now(PH_TZ):%H%M%S}.png"
@@ -3063,7 +3079,8 @@ def background_slots_from(cfg: dict) -> int:
 def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc, name: str,
                  background_slots: int = 0):
     """Isang thread at Chromium window bawat applicant (hanggang max_par). Bawat thread ay may sariling
-    Playwright at Encoder. Ang pagsara ng isang window ay para lang sa applicant na iyon; ang STOP ay para sa lahat.
+    Playwright at Encoder. Ang STOP, error o pagsara ng isang window ay para lang sa applicant na iyon; tuloy ang iba.
+    Para ihinto ang lahat: Quit Smart Encoder (notification area) o Ctrl+C.
     background_slots: dagdag na naka-minimize na window para sa QR auto-encode (hanggang Profile Saved),
     tumatakbo kahit puno ang max_par; hindi binibilang sa "busy" ng PC."""
     from playwright.sync_api import sync_playwright
@@ -3096,9 +3113,7 @@ def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc,
                     except Exception:
                         pass
         except StopAll as e:
-            if "Isinara" not in str(e):
-                STOP_EVENT.set()
-            print(f"[{rec.get('Email')}] Itinigil: {e}")
+            print(f"[{rec.get('Email')}] Itinigil ang window na ito lang: {e}")
         except Exception as e:
             print(f"[!] May error sa window ni {rec.get('Email')}: {e}")
             traceback.print_exc()
@@ -4010,7 +4025,7 @@ def main():
         if getattr(store, "claim_supported", False):
             if max_par > 1:
                 print(f"SABAY-SABAY: hanggang {max_par} window (config: \"max_parallel\"). "
-                      "Ang STOP sa isang window ay STOP sa lahat.")
+                      "Ang STOP o error sa isang window ay para sa client na iyon lang; tuloy ang iba.")
 
             def make_enc():
                 # pangalan ng encoder = ang naka-login sa ERP ngayon (sumusunod kapag nagpalit)
