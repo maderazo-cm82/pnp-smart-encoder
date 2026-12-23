@@ -181,6 +181,8 @@ SETTINGS SA config.json (optional)
   "watch_seconds": 3           gaano kadalas tumingin sa ERP
   "pace_ms": 300               pagitan ng bawat galaw (mas mataas = mas mabagal; 0 = pinakamabilis)
   "side_by_side": true         ERP sa kaliwa, automation sa kanan ng screen
+  "start_minimized": true      naka-minimize sa taskbar ang PNP window; kukurap nang pula kapag kailangan ang encoder
+                               (false = laging nakikita). Hindi kasama ang NBI: kailangan itong bantayan (CAPTCHA)
   "open_erp_window": true      false = huwag buksan ang ERP window
   "schedule_checkpoint": true  false = ang program na rin ang pipili ng schedule
   "profile_checkpoint": true   hihinto bago mag-SAVE PROFILE para suriin

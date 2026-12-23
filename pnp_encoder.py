@@ -23,9 +23,10 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import captcha_watch
+import taskbar_alert
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.5.19"
+VERSION = "2026.12.5.20"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -1272,6 +1273,8 @@ class Encoder:
         self._captcha: dict = {}  # id(page) -> captcha_watch.Watch
         # QR auto-encode sa background: walang pause, walang hinihintay na tao, hihinto pagkatapos ng Profile Saved
         self.background = False
+        self._address_loading: set = set()  # mga request ng site para sa listahan ng City/Barangay
+        self.client = ""  # pangalan ng applicant (makikita sa taskbar kapag kailangan ang encoder)
 
     def make_background(self):
         """Background slot: tuloy-tuloy hanggang SAVE PROFILE (walang profile checkpoint), at ang anumang
@@ -1361,7 +1364,15 @@ class Encoder:
             except Exception:
                 pass
             raise NeedsStaff(re.sub(r"<[^>]+>", "", str(title))[:120] or "staff action needed")
+        alert = taskbar_alert.Alert(page, self.client)
+        try:
+            return self._wait_loop(page, done, key, title, html, buttons, poll, alert)
+        finally:
+            alert.stop()
+
+    def _wait_loop(self, page, done, key, title, html, buttons, poll, alert):
         last_hb = time.time()
+        alerted = False
         while True:
             if hasattr(self.book, "heartbeat") and time.time() - last_hb > 30:
                 self.book.heartbeat(self.encoder, busy=True)
@@ -1386,6 +1397,9 @@ class Encoder:
                     return "done"
             except Exception:
                 pass
+            if not alerted:  # naka-minimize: kukurap nang pula sa taskbar hanggang buksan ng encoder
+                alerted = True
+                alert.start()
             time.sleep(poll)
 
     def std_buttons(self, extra=None):
@@ -1428,6 +1442,80 @@ class Encoder:
                 return True
             time.sleep(0.3)
         raise ValueError(f'{label}: hindi lumabas ang "{text}" sa listahan')
+
+    ADDRESS_STATE_JS = r"""() => ['#province', '#city', '#barangay'].map(s => {
+      const e = document.querySelector(s); if (!e) return '';
+      const o = e.selectedOptions[0];
+      return [e.value, o ? o.text : '', e.options.length, (e.options[1] || {}).value || ''].join('|');
+    }).join('~')"""
+
+    def address_settled(self, page, quiet: float = 0.8, timeout: float = 15):
+        """Hinihintay na tumigil sa pagbabago ang Province/City/Barangay (kinukuha ng site ang listahan sa server)."""
+        end = time.time() + timeout
+        last, since = page.evaluate(self.ADDRESS_STATE_JS), time.time()
+        while time.time() < end:
+            time.sleep(0.15)
+            now = page.evaluate(self.ADDRESS_STATE_JS)
+            if now != last:
+                last, since = now, time.time()
+            elif time.time() - since >= quiet and not self._address_loading:
+                return
+
+    def fill_address(self, page, rec: Record, tries: int = 3):
+        """Province -> City -> Barangay. Kapag dumating nang huli ang listahan ng site, nabubura ang napili na;
+        kaya hinihintay munang tumigil ang listahan bago at pagkatapos pumili, at inuulit kapag nabura pa rin."""
+        prov, city, brgy = rec.get("Province"), rec.get("City/Municipality"), rec.get("Barangay")
+        loading = self._address_loading = set()
+
+        def is_list(r) -> bool:
+            return bool(re.search(r"/show(City|Barangay)\b", r.url, re.I))
+
+        def started(r):
+            if is_list(r):
+                loading.add(r)
+
+        def ended(r):
+            loading.discard(r)
+
+        page.on("request", started)
+        page.on("requestfinished", ended)
+        page.on("requestfailed", ended)
+        try:
+            values = page.evaluate(OPTION_VALUES_JS, ["#province", prov])  # may dalawang MAGUINDANAO
+            if not values:
+                raise ValueError(f'Province: walang "{prov}" sa listahan')
+            picked = lambda sel: norm(page.evaluate(self.READ_FIELD_JS, sel) or "")
+            for _ in range(tries):
+                self.address_settled(page)
+                current = page.evaluate("() => document.querySelector('#province').value")
+                if current not in values or not page.evaluate(OPTION_EXISTS_JS, ["#city", city]):
+                    for v in values:
+                        page.evaluate(SET_BY_VALUE_JS, ["#province", v])
+                        try:
+                            self.wait_option(page, "#city", city, "City/Municipality", timeout=12)
+                            break
+                        except ValueError:
+                            continue
+                    else:
+                        raise ValueError(f'City/Municipality: walang "{city}" sa {prov}')
+                    self.address_settled(page)
+                if picked("#city") != norm(city):
+                    self.select_text(page, "#city", city, "City/Municipality")
+                    self.address_settled(page)
+                self.wait_option(page, "#barangay", brgy, "Barangay")
+                if picked("#barangay") != norm(brgy):
+                    self.select_text(page, "#barangay", brgy, "Barangay")
+                    self.address_settled(page)
+                if (picked("#province"), picked("#city"), picked("#barangay")) == (norm(prov), norm(city), norm(brgy)):
+                    return
+            raise ValueError(f'Barangay: nabubura ng site ang "{brgy}" pagkatapos piliin')
+        finally:
+            for name, fn in (("request", started), ("requestfinished", ended), ("requestfailed", ended)):
+                try:
+                    page.remove_listener(name, fn)
+                except Exception:
+                    pass
+            self._address_loading = set()
 
     def toggle(self, page, sel):
         """I-click ang checkbox (puwedeng may sariling modal ang site)."""
@@ -1907,27 +1995,12 @@ class Encoder:
             page.evaluate(SET_INPUT_JS, ["#birthplaceother", rec.get("Birth Place (Other Country)")])
         T("#houseno", rec.get("House No/Building/Street"), "House No/Building/Street")
 
-        # Province -> City -> Barangay (may duplicate na pangalan ng probinsya, hal. MAGUINDANAO)
+        # Province -> City -> Barangay
         try:
-            prov, city, brgy = rec.get("Province"), rec.get("City/Municipality"), rec.get("Barangay")
-            values = page.evaluate(OPTION_VALUES_JS, ["#province", prov])
-            if not values:
-                raise ValueError(f'Province: walang "{prov}" sa listahan')
-            found = False
-            for v in values:
-                page.evaluate(SET_BY_VALUE_JS, ["#province", v])
-                try:
-                    self.wait_option(page, "#city", city, "City/Municipality", timeout=12)
-                    found = True
-                    break
-                except ValueError:
-                    continue
-            if not found:
-                raise ValueError(f'City/Municipality: walang "{city}" sa {prov}')
-            expect.append(("#province", "Province", "select", prov))
-            S("#city", city, "City/Municipality")
-            self.wait_option(page, "#barangay", brgy, "Barangay")
-            S("#barangay", brgy, "Barangay")
+            self.fill_address(page, rec)
+            expect.append(("#province", "Province", "select", rec.get("Province")))
+            expect.append(("#city", "City/Municipality", "select", rec.get("City/Municipality")))
+            expect.append(("#barangay", "Barangay", "select", rec.get("Barangay")))
         except ValueError as e:
             expect[:] = [x for x in expect if x[0] not in ("#province", "#city", "#barangay")]
             site_fix.append(("Address (Province / City / Barangay)", str(e)))
@@ -1987,6 +2060,7 @@ class Encoder:
             '<div style="background:#E2EFDA;padding:6px;border-radius:6px;margin-bottom:6px">'
             '<b>Approval #3:</b> suriin ang form, tapos pindutin ang <b>SAVE PROFILE</b> sa site.</div>'))
         start_url = page.url
+        saved = lambda: "/profile" in page.url and page.url != start_url
         diffs = self.record_diffs(before, expect)
         diff_html = self.diff_table_html(diffs)
         if diffs:
@@ -2046,7 +2120,8 @@ class Encoder:
                              f'<input id="pnp-alt-email" value="{esc(suggestion)}" '
                              'style="width:100%;box-sizing:border-box;margin-top:3px;padding:6px;border:1px solid #7E57C2;'
                              'border-radius:6px;font-family:monospace" onclick="event.stopPropagation()"></div>')
-                a = self.wait_for(page, lambda: False, f"profcp{rec.row}" + (f"-{attempt}" if attempt else ""),
+                # Kapag ang SAVE PROFILE ng site mismo ang pinindot ng encoder, tapos na: huwag nang hanapin ang button
+                a = self.wait_for(page, saved, f"profcp{rec.row}" + (f"-{attempt}" if attempt else ""),
                                   title, body, cp_buttons)
                 attempt += 1
                 if a == "edit":
@@ -2115,10 +2190,10 @@ class Encoder:
                 self.send_site_corrections(page, rec, site_fix)
         if self.auto:
             self.status(page, rec, "Profile", "SAVE PROFILE")
-            self.click_visible(page, self.btn(page, r"^\s*save profile\s*$"), 10, "SAVE PROFILE")
-            done = lambda: "/profile" in page.url and page.url != start_url
+            if not saved():
+                self.click_visible(page, self.btn(page, r"^\s*save profile\s*$"), 10, "SAVE PROFILE")
             end = time.time() + 40
-            while not done():
+            while not saved():
                 self.check_stop(page)
                 if time.time() > end:
                     err = self.page_errors(page)
@@ -2132,8 +2207,7 @@ class Encoder:
                 time.sleep(0.5)
             a = "done"
         else:
-            a = self.wait_for(page, lambda: "/profile" in page.url and page.url != start_url,
-                              f"prof{rec.row}", "Profile — Approval #3", html, self.std_buttons())
+            a = self.wait_for(page, saved, f"prof{rec.row}", "Profile — Approval #3", html, self.std_buttons())
         if a == "reject":
             raise Rejected("Profile")
         self.click_ok(page, timeout=2)
@@ -2499,8 +2573,16 @@ class Encoder:
             return out
 
         bad = mismatches()
+        address = ("#province", "#city", "#barangay")
+        if any(b[0] in address for b in bad):  # sabay-sabay: magkakasunod ang listahan ng tatlo
+            try:
+                self.fill_address(page, rec)
+            except ValueError:
+                pass
         for sel, label, kind, exp, got in bad:  # isang beses na pag-aayos
             try:
+                if sel in address:
+                    continue
                 if kind == "select":
                     if exp:
                         self.select_text(page, sel, exp, label)
@@ -2852,6 +2934,9 @@ class Encoder:
             ctx = browser.new_context(viewport={"width": 1366, "height": 860})
         page = ctx.new_page()
         page.set_default_timeout(30000)
+        self.client = client_name(rec)
+        if self.background or LAYOUT["start_minimized"]:
+            minimize_window(page)
         step = rec.status
         self.has_record = False
         self._reencoded = False
@@ -3114,7 +3199,7 @@ def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc,
             t.join(timeout=20)
 
 
-LAYOUT = {"side_by_side": False}  # pinupunan sa main() mula sa config
+LAYOUT = {"side_by_side": False, "start_minimized": False}  # pinupunan sa main() mula sa config
 
 ERP_LOGIN_JS = """() => { try {
   const s = JSON.parse(localStorage.getItem('primadz_auth_session_v1') || 'null');
@@ -3268,10 +3353,24 @@ def with_sandbox(launch, *args, **kw):
     return launch(*args, **kw)
 
 
-BACKGROUND_ARGS = ["--start-minimized", "--window-size=1366,900",
-                   # tuloy ang page kahit naka-minimize (hindi pinapabagal ng Chrome ang timers)
-                   "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
-                   "--disable-backgrounding-occluded-windows"]
+# tuloy ang page kahit naka-minimize (hindi pinapabagal ng Chrome ang timers)
+MINIMIZED_ARGS = ["--start-minimized", "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+                  "--disable-backgrounding-occluded-windows"]
+BACKGROUND_ARGS = MINIMIZED_ARGS + ["--window-size=1366,900"]
+
+
+def minimize_window(page) -> bool:
+    """Mini-minimize ang window ng page. False kapag hindi nagawa (mananatiling nakikita; hindi kritikal)."""
+    try:
+        cdp = page.context.new_cdp_session(page)
+        try:
+            win = cdp.send("Browser.getWindowForTarget")["windowId"]
+            cdp.send("Browser.setWindowBounds", {"windowId": win, "bounds": {"windowState": "minimized"}})
+        finally:
+            cdp.detach()
+        return True
+    except Exception:
+        return False
 
 
 def launch_browser(pw, slot: int = 0, background: bool = False):
@@ -3290,8 +3389,12 @@ def _launch_browser(pw, slot: int = 0, background: bool = False):
             kw = {"headless": False, "slow_mo": SLOW_MO}
             if background:
                 kw["args"] = list(BACKGROUND_ARGS)  # naka-minimize: hindi nakaharang sa encoder
-            elif LAYOUT["side_by_side"]:
-                kw["args"] = half_window_args("right", slot)
+            else:
+                args = half_window_args("right", slot) if LAYOUT["side_by_side"] else []
+                if LAYOUT["start_minimized"]:
+                    args += MINIMIZED_ARGS
+                if args:
+                    kw["args"] = args
             if channel:
                 kw["channel"] = channel
             b = with_sandbox(pw.chromium.launch, **kw)
@@ -3841,6 +3944,7 @@ def main():
     if SLOW_MO:
         print(f"BILIS: {SLOW_MO} ms sa pagitan ng bawat galaw (config: \"pace_ms\")")
     LAYOUT["side_by_side"] = bool(cfg.get("side_by_side", True))
+    LAYOUT["start_minimized"] = bool(cfg.get("start_minimized", True))
     global CAPTCHA_ALERT
     CAPTCHA_ALERT = str(cfg.get("captcha_alert", True)).strip().lower() not in ("0", "false", "no", "off")
     if CAPTCHA_ALERT:
