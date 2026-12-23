@@ -59,6 +59,13 @@ ARAW-ARAW NA PAGGAMIT
    nasa "pila ng babayaran" sa ibabaw ng Cash/GCash; pindutin ang Pay / Save kapag nagbayad.
 
 
+ISANG LOGIN SA ERP AT SMART ENCODER
+-----------------------------------
+Kung sino ang naka-login sa ERP sa computer na ito, siya rin ang account ng Smart Encoder, kahit sa karaniwang
+Google Chrome naka-login (mula 2026.12.5.21). Sa unang Auto Encode, magtatanong ang Chrome kung papayagan ang ERP na
+kumonekta sa device na ito: pindutin ang ALLOW (isang beses lang). Doon sa computer na iyon tatakbo ang encode.
+
+
 SABAY-SABAY NA ENCODE
 --------------------
 Kapag maraming nakapila para sa PC na ito, magbubukas ang program ng HIWALAY na Chromium window para
