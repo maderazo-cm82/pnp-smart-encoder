@@ -78,19 +78,20 @@ tuloy ang iba. Tingnan ang pangalan/email sa asul na panel ng bawat window.
   - "max_parallel": 1 = isa-isa (dating takbo).
 
 
-QR AUTO-ENCODE (BACKGROUND)
----------------------------
-May mga dagdag na NAKA-MINIMIZE na window (mula 2026.12.5.18: hanggang 3 customer na sabay) para sa mga
-nag-fill up sa Clearance QR form (PNP lang, hindi NBI). Gumagawa ito ng PNP account gamit ang office email na galing sa
-ERP, at nagse-SAVE PROFILE nang walang pause. Humihinto ito doon; ang cashier ang tutuloy (appointment/bayad).
-  - Tumatakbo kahit busy ang 3 window; hindi ito binibilang na "busy" sa POS.
+CUSTOMER QR (KUSANG NAGSISIMULA, MAY PAUSE)
+-------------------------------------------
+Pagka-send ng customer sa Clearance QR form (PNP lang, hindi NBI), kusang nagbubukas ang isang NAKA-MINIMIZE na window
+(hanggang 3 customer na sabay). Gumagawa ito ng PNP account gamit ang office email at pinupunan ang profile.
+Mula 2026.12.5.24:
+  - HUMIHINTO ito BAGO ang SAVE PROFILE at kumukurap nang pula sa taskbar. Buksan, suriin, at pindutin ang SAVE PROFILE.
+  - Hindi na ito nagsasara pagka-save: hihinto ulit sa pagpili ng schedule, tapos payment, gaya ng walk-in.
+  - Pagka-SAVE PROFILE, lalabas ang customer sa Encoders Queue and Payment ng ERP.
+  - Tumatakbo kahit busy ang 3 window ng walk-in; hindi ito binibilang na "busy" sa POS. Ang naka-pause ay kumukuha ng
+    isa sa 3 pwesto; kapag puno, sa ibang bukas na PC ng parehong branch mapupunta ang susunod, o maghihintay ito.
   - ON/OFF, oras at limit bawat araw: ERP > Encoders Hub > QR Customers > Auto-encode settings.
-  - May PNP account na (mula 2026.12.5.19): kapag iba ang password, kusang nire-reset sa password ng office
-    (Forgot Password > online@primadz.com), tapos ina-update ang profile nang walang pause. Ginagawa lang ito
-    kapag tugma ang pangalan at birth date sa account; kung hindi, "Needs staff". Hindi binubura ang lumang
-    detalye na blangko sa ERP. Makikita sa QR Customers kung anong mga detalye ang napalitan.
-  - Kapag kailangan ng tao (hindi ma-reset ang password, First Time Job Seeker, hindi mapunan ang field, CAPTCHA),
-    hindi ito naghihintay: Error na "Needs staff" sa ERP, at ang encoder ang tatapos.
+  - May PNP account na: kapag iba ang password, kusang nire-reset sa password ng office (Forgot Password >
+    online@primadz.com). Kapag hindi tugma ang pangalan o birth date, may pulang babala sa pause. Hindi binubura ang
+    lumang detalye na blangko sa ERP.
   - Hiwalay na browser bawat customer; 10 segundo ang pagitan ng pagbukas ng bawat isa.
   - "background_parallel": 3 = ilang sabay (0 hanggang 5). 0 = huwag gamitin sa PC na ito; babaan kapag
     bumabagal ang PC. (Ang lumang "background_slots" ay hindi na gamit, maliban sa 0 = off.)

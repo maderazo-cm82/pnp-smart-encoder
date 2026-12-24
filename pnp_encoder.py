@@ -27,7 +27,7 @@ import erp_link
 import taskbar_alert
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.5.23"
+VERSION = "2026.12.5.24"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -643,6 +643,7 @@ def profile_to_row(item: dict, password: str) -> dict:
         "_erp_id": item.get("id"),
         "_approved_at": r.get("approvedAt") or "",
         "_stop_after": item.get("stopAfter") or "",
+        "_staff_check": bool(item.get("staffCheck")),
     }
 
 
@@ -712,7 +713,7 @@ class ErpStore:
         try:
             data = http_json("POST", f"{self.base}/api/pnp-runner/claim", self.token, {
                 "runnerId": self.runner_id, "machineId": self.machine_id, "erpUser": self.erp_user,
-                "branch": self.branch, "days": 7, "background": True, "excludeIds": list(exclude or [])})
+                "branch": self.branch, "days": 7, "background": True, "staffCheck": True, "excludeIds": list(exclude or [])})
         except Exception as e:
             print("[background] Hindi makakuha ng QR customer (susubukan ulit):", str(e)[:160])
             return None
@@ -862,6 +863,8 @@ class ErpStore:
             "encoder": cell_str(d.get("Encoder")),
             "remarks": cell_str(d.get("Remarks / Error")),
         }
+        if d.get("_staff_check"):
+            body["staffChecked"] = True  # QR: may encoder na sumuri bago ang SAVE PROFILE; tuloy sa PC na ito
         post_result(f"{self.base}/api/pnp-runner/result", self.token, body,
                     label=f"{d.get('Email')} -> {body['stage']}")
 
@@ -1274,6 +1277,8 @@ class Encoder:
         self._captcha: dict = {}  # id(page) -> captcha_watch.Watch
         # QR auto-encode sa background: walang pause, walang hinihintay na tao, hihinto pagkatapos ng Profile Saved
         self.background = False
+        # Customer QR (2026.12.5.24): kusang nagsisimula nang naka-minimize, pero nagpa-pause gaya ng walk-in
+        self.qr = False
         self._address_loading: set = set()  # mga request ng site para sa listahan ng City/Barangay
         self.client = ""  # pangalan ng applicant (makikita sa taskbar kapag kailangan ang encoder)
 
@@ -1284,6 +1289,15 @@ class Encoder:
         self.auto = True
         self.profile_checkpoint = False
         self.keep_open_on_error = False
+        return self
+
+    def make_qr(self):
+        """Customer QR na sinusuri ng encoder (Ian, 2026-12-24): kusang nagsisimula, naka-minimize, humihinto bago ang
+        SAVE PROFILE at sa pagpili ng schedule (pulang kurap sa taskbar), at hindi nagsasara pagka-save."""
+        self.qr = True
+        self.auto = True
+        self.profile_checkpoint = True
+        self.schedule_checkpoint = True
         return self
 
     # ---------- CAPTCHA (human in the loop: ang encoder ang sumasagot, hindi ang program) ----------
@@ -1933,16 +1947,17 @@ class Encoder:
         page.wait_for_selector("#civilstatus")
         self.dismiss_2fa(page)
         before = self.snapshot_form(page)  # blangko kapag bagong account, kaya walang lalabas
-        same_person = self.background and self.same_person(page, rec)
+        same_person = (self.background or self.qr) and self.same_person(page, rec)
+        other_person = self.qr and getattr(self, "has_record", False) and not same_person
         if self.background and getattr(self, "has_record", False) and not same_person:
             raise NeedsStaff("Existing PNP account: the name or birth date on it does not match this customer "
                              "(or could not be read). Nothing was changed on the profile")
         expect: list[tuple[str, str, str, str]] = []  # (selector, label, kind, expected text)
 
         def keep_old(sel, value) -> bool:
-            """Background: walang encoder na sumusuri, kaya hindi binubura ang laman ng lumang account kapag blangko
+            """Customer QR: hindi binubura ang laman ng lumang account kapag blangko
             sa ERP (hal. magulang/asawa, na hindi itinatanong sa QR form ng PNP)."""
-            return self.background and not value and bool((before.get(sel.lstrip("#")) or "").strip())
+            return (self.background or self.qr) and not value and bool((before.get(sel.lstrip("#")) or "").strip())
 
         def S(sel, text, label, required=True):
             """Pumili sa dropdown; kapag blangko at optional, ibalik sa walang pinili."""
@@ -2084,6 +2099,10 @@ class Encoder:
             raise NeedsStaff("Program could not fill: " + ", ".join(f for f, _ in site_fix)[:160])
         if self.background and diffs and not same_person:
             raise NeedsStaff("The PNP profile already has other details: " + ", ".join(l for l, _, _ in diffs)[:160])
+        if other_person:
+            diff_html = ('<div style="background:#FDE7E9;padding:8px;border-radius:6px;margin-bottom:6px;color:#8A1C1C">'
+                         '<b>CHECK THE NAME AND BIRTH DATE.</b> The existing PNP account does not match this customer, or '
+                         'could not be read. If it is another person, press RE-ENCODE (new account).</div>') + diff_html
         # Laging may pause kapag may record na (kahit naka-off ang profile_checkpoint): ang encoder ang pipili ng I-SAVE
         if self.auto and not self.background and (self.profile_checkpoint or diffs or has_record or site_fix):
             cp_keys = ["Sex", "Civil Status", "Birth Date", "PWD ID Number", "PWD Category",
@@ -2980,7 +2999,7 @@ class Encoder:
         page = ctx.new_page()
         page.set_default_timeout(30000)
         self.client = client_name(rec)
-        if self.background or LAYOUT["start_minimized"]:
+        if self.background or self.qr or LAYOUT["start_minimized"]:
             minimize_window(page)
         step = rec.status
         self.has_record = False
@@ -3111,7 +3130,7 @@ def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc,
     """Isang thread at Chromium window bawat applicant (hanggang max_par). Bawat thread ay may sariling
     Playwright at Encoder. Ang STOP, error o pagsara ng isang window ay para lang sa applicant na iyon; tuloy ang iba.
     Para ihinto ang lahat: Quit Smart Encoder (notification area) o Ctrl+C.
-    background_slots: dagdag na naka-minimize na window para sa QR auto-encode (hanggang Profile Saved),
+    background_slots: dagdag na naka-minimize na window para sa QR auto-encode (nagpa-pause gaya ng walk-in),
     tumatakbo kahit puno ang max_par; hindi binibilang sa "busy" ng PC."""
     from playwright.sync_api import sync_playwright
     lock = threading.Lock()
@@ -3133,7 +3152,10 @@ def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc,
                     return
                 try:
                     enc = make_enc()
-                    if bg:
+                    if bg and rec.data.get("_staff_check"):
+                        enc.make_qr()
+                        print(f"[QR] Customer QR: {rec.get('Email')} (naka-minimize; hihinto bago ang SAVE PROFILE)")
+                    elif bg:  # lumang ERP: hanggang Profile Saved lang
                         enc.make_background()
                         print(f"[background] QR customer: {rec.get('Email')} (hanggang Profile Saved)")
                     enc.process(b, rec)
@@ -3436,7 +3458,9 @@ def _launch_browser(pw, slot: int = 0, background: bool = False):
         try:
             kw = {"headless": False, "slow_mo": SLOW_MO}
             if background:
-                kw["args"] = list(BACKGROUND_ARGS)  # naka-minimize: hindi nakaharang sa encoder
+                # naka-minimize: hindi nakaharang sa encoder. Pagbukas niya, kasinglaki ng ibang window ng automation
+                kw["args"] = (half_window_args("right", slot - BACKGROUND_SLOT_BASE) + MINIMIZED_ARGS
+                              if LAYOUT["side_by_side"] else list(BACKGROUND_ARGS))
             else:
                 args = half_window_args("right", slot) if LAYOUT["side_by_side"] else []
                 if LAYOUT["start_minimized"]:
@@ -4073,7 +4097,7 @@ def main():
                 bg_slots = background_slots_from(cfg)
                 if bg_slots:
                     print(f"QR AUTO-ENCODE: hanggang {bg_slots} sabay na naka-minimize na window para sa mga customer mula sa QR form "
-                          "(hanggang Profile Saved; ON/OFF sa ERP > Encoders Hub > QR Customers). "
+                          "(hihinto bago ang SAVE PROFILE at sa schedule; ON/OFF sa ERP > Encoders Hub > QR Customers). "
                           "Config: \"background_parallel\" (0 = off).")
                 run_parallel(store, queue, handled, max_par, watch, make_enc, name, background_slots=bg_slots)
             finally:

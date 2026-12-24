@@ -10,6 +10,8 @@ import test_auto as ta, test_flow as tf, test_erp as te, test_registered as tr, 
 te.ITEM = copy.deepcopy(te.ITEM); te.ITEM["customerEmail"] = "old.client@primadz.com"  # registered sa mock
 tf.CAPTURE.clear(); te.RESULTS.clear(); ta.CLICKS.clear()
 srv = HTTPServer(("127.0.0.1", 0), te.H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+# DONE (2026.12.5.23) checks Transaction History: the encoder 'saved' an appointment on the mock site
+tf.CAPTURE["appointment"] = {"chosen": "Dec 31, 2099 8:00 AM to 12:00 PM"}
 store = pe.ErpStore(f"http://127.0.0.1:{srv.server_port}", te.TOKEN, "Testpass1234!"); store.claim_supported = False
 rec = store.queue_records()[0]
 enc = pe.Encoder(store, "T", Path(tempfile.mkdtemp()), auto_confirm=True, schedule_checkpoint=True)
