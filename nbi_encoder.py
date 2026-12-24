@@ -32,10 +32,11 @@ IDLE_CLOSE_SECONDS = 30  # isinasara ang Chrome kapag wala nang NBI na nakapila
 LOCK_NAME = "nbi.lock"
 WEBMAIL = "https://webmail.hostinger.com/"
 WEBMAIL_USER = "online@primadz.com"  # catch-all: dito pumapasok ang activation email ng lahat ng client
-# Ang activation link ay galing sa ERP (binabasa nito ang online@). Webmail lang kapag hindi ito maibigay ng ERP.
-ERP_LINK_WAIT_SECONDS = 90   # hihintayin ang email sa ERP nang ganito katagal, saka webmail
-ERP_LINK_OPEN_SECONDS = 45   # nabuksan ang link pero walang "success=1": webmail
-ERP_LINK_POLL_SECONDS = 4
+# Ang activation link ay galing sa ERP (binabasa nito ang online@). Kapag matagal ang email, sabay na ang webmail.
+ERP_LINK_POLL_SECONDS = 1.5
+ERP_LINK_WEBMAIL_AFTER_SECONDS = 10  # wala pang link: buksan na rin ang webmail, tuloy pa rin ang tanong sa ERP
+ERP_LINK_GIVE_UP_SECONDS = 180       # titigil na sa pagtatanong sa ERP
+ERP_LINK_OPEN_SECONDS = 20           # nabuksan ang link pero walang "success=1": webmail
 ACTIVATION_LINK_RE = re.compile(
     r"https://([a-z0-9-]+\.)*(nbi-clearance\.(io|com)|clearance\.nbi\.gov\.ph)/([^?#]*/)?activate/", re.I)
 ACTIVATION_RE = re.compile(r"ACTIVATION LINK|ACCOUNT ACTIVATION", re.I)
@@ -824,7 +825,8 @@ class Nbi:
                 self._ask_erp_for_link()
         if self._erp_link is not None and not self.activated:
             self._erp_link_step()
-        if self._webmail is not None and not self.activated and time.time() - self._mail_last > 1.5:
+        using_erp_link = self._erp_link is not None and self._erp_opened_at  # huwag sabayan ng webmail ang pag-activate
+        if self._webmail is not None and not using_erp_link and not self.activated and time.time() - self._mail_last > 1.5:
             self._mail_last = time.time()
             try:
                 self._webmail_step(email)
@@ -842,6 +844,7 @@ class Nbi:
                     continue
                 if "email-verification" in u and "success=1" in u:
                     self.activated = True
+                    self._erp_link = None
                     self.log("Na-activate ang NBI account.")
                     for t in (pg, self._webmail):
                         try:
@@ -865,7 +868,8 @@ class Nbi:
                     break
 
     def _open_webmail(self):
-        self._erp_link = None  # tapos na ang ERP; webmail na
+        if self._webmail is not None:
+            return  # bukas na
         try:
             self._webmail = self.page.context.new_page()
             self._webmail.goto(WEBMAIL, wait_until="commit", timeout=60000)
@@ -878,7 +882,7 @@ class Nbi:
         """Hiwalay na thread ang nagtatanong sa ERP para hindi tumigil ang panel. Walang Playwright sa thread na ito."""
         import threading
         state = {"link": "", "failed": ""}
-        source, deadline = self.link_source, time.time() + ERP_LINK_WAIT_SECONDS
+        source, deadline = self.link_source, time.time() + ERP_LINK_GIVE_UP_SECONDS
 
         def ask():
             errors = 0
@@ -912,20 +916,25 @@ class Nbi:
         if self._erp_opened_at:
             if now - self._erp_opened_at > ERP_LINK_OPEN_SECONDS:
                 self.log("Nabuksan ang link mula sa ERP pero hindi nakumpirma ang activation; webmail na.")
+                self._erp_link = None
                 self._open_webmail()
             return
         state = self._erp_link
-        if state["link"]:
+        if state["link"] and self._mail_step != "activating":
             self._erp_opened_at = now
             self.log("Nakuha sa ERP ang activation link; binubuksan.")
             try:
                 self.page.context.new_page().goto(state["link"], wait_until="commit", timeout=60000)
             except Exception:
                 self.log("Hindi mabuksan ang link mula sa ERP; webmail na.")
+                self._erp_link = None
                 self._open_webmail()
-        elif state["failed"] or now - self._erp_asked_at > ERP_LINK_WAIT_SECONDS:
-            why = state["failed"] or f"walang email sa loob ng {ERP_LINK_WAIT_SECONDS} segundo"
-            self.log(f"Walang activation link mula sa ERP ({why}); webmail na.")
+        elif state["failed"]:
+            self.log(f"Walang activation link mula sa ERP ({state['failed']}); webmail na.")
+            self._erp_link = None
+            self._open_webmail()
+        elif self._webmail is None and now - self._erp_asked_at > ERP_LINK_WEBMAIL_AFTER_SECONDS:
+            self.log("Wala pang activation link sa ERP; bubuksan na rin ang webmail habang naghihintay.")
             self._open_webmail()
 
     def _frames(self, page):
@@ -1078,7 +1087,7 @@ def process(nb: Nbi, q: NbiQueue, item: dict):
                 "<li>Type the <b>OTP</b> from the customer's SMS, then <b>SUBMIT</b>.</li>"
                 "<li>The program gets the <b>activation link</b> sent to "
                 f"<b>{esc(f.get('email', ''))}</b> from the ERP, opens it and signs in here by itself. "
-                "If the ERP cannot give it, the program opens the <b>webmail</b> (online@primadz.com) and looks there. "
+                "If it takes long, the program also opens the <b>webmail</b> (online@primadz.com) and looks there. "
                 "If that also fails, do it in the webmail tab (the link expires in about 10 minutes).</li></ol>"
                 "If the email already has an NBI account, just <b>sign in</b>. The program continues by itself after sign in.<hr>"
                 + summary_html(item),

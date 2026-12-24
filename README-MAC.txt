@@ -50,7 +50,7 @@ NBI CLEARANCE (NPC + NBI)
 - Encoder: reCAPTCHA, SIGN UP, OTP (SMS ng customer), SUBMIT sa PROFILE PREVIEW, at ang bayad sa
   GCash app. Pagkatapos magbayad: PAID.
 - Activation link (mula 2026.12.5.25): kinukuha ng program sa ERP, binubuksan, at nagsa-Sign In nang kusa.
-  Kapag hindi maibigay ng ERP, bubuksan nito ang webmail (online@primadz.com) gaya ng dati.
+  Kapag wala pa ang link sa loob ng 10 segundo, bubuksan na rin nito ang webmail (online@primadz.com).
 - Hindi kailanman nagbabayad ang program. Kailangan ng Google Chrome sa PC.
 
 
