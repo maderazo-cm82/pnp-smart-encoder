@@ -44,7 +44,7 @@ threading.Thread(target=srv.serve_forever, daemon=True).start()
 SITE = f"http://127.0.0.1:{srv.server_address[1]}"
 ne.WEBMAIL = SITE + "/webmail/"
 ne.ACTIVATION_LINK_RE = re.compile(re.escape(SITE) + "/activate/")
-ne.ERP_LINK_POLL_SECONDS, ne.ERP_LINK_WAIT_SECONDS, ne.ERP_LINK_OPEN_SECONDS = 0.2, 3, 2
+ne.ERP_LINK_POLL_SECONDS, ne.ERP_LINK_WEBMAIL_AFTER_SECONDS, ne.ERP_LINK_OPEN_SECONDS = 0.2, 3, 2
 
 from playwright.sync_api import sync_playwright
 
@@ -61,7 +61,7 @@ def erp(*answers):
     return ask
 
 
-def run(browser, source, seconds=6):
+def run(browser, source, seconds=6, past_webmail=False):
     ctx = browser.new_context()
     page = ctx.new_page()
     page.goto(SITE + "/")
@@ -70,7 +70,7 @@ def run(browser, source, seconds=6):
     nb.mail_password = "office-pass"
     nb.link_source = source
     end = time.time() + seconds
-    while time.time() < end and not nb.activated and nb._webmail is None:
+    while time.time() < end and not nb.activated and (past_webmail or nb._webmail is None):
         nb.watch_activation("ana@primadz.com")
         page.wait_for_timeout(100)
     out = {"activated": nb.activated, "webmail": nb._webmail is not None, "logs": logs, "title": page.title(),
@@ -86,6 +86,11 @@ with sync_playwright() as pw:
     r = run(b, erp("", RuntimeError("ERP 502: mail"), "", SITE + "/activate/good"))
     assert r["activated"] and not r["webmail"], r
     assert (r["title"], r["email"], r["tabs"]) == ("signed", "ana@primadz.com", 1), r
+    # Matagal ang email: bukas na ang webmail, pero ang link ng ERP ang nauna. Sarado ang webmail pagkatapos.
+    late = time.time() + 4
+    r = run(b, lambda: SITE + "/activate/good" if time.time() > late else "", seconds=8, past_webmail=True)
+    assert r["activated"] and any("Binuksan ang webmail" in line for line in r["logs"]), r
+    assert (r["title"], r["tabs"]) == ("signed", 1), r
     # Bawat pagpalya: webmail
     for name, source in {
         "lumang ERP": erp(RuntimeError("ERP 404: Not Found")),
