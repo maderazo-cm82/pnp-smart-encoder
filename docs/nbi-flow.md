@@ -336,3 +336,8 @@ Mayroon na sa ERP (galing PNP): pangalan, qualifier, gender, civil status, birth
 - Pagbukas ng Smart Encoder: **ERP lang ang bubukas**. Ang window ng PNP (Chromium) at ng NBI (Google Chrome) ay lalabas lang kapag pinindot ang **Encode**, at isinasara kapag wala nang nakapila (NBI: pagkalipas ng 30s).
 - Wala na ang naka-load na NBI page sa simula (`"nbi_prewarm": true` sa config.json kung gusto ulit).
 - Kahit `"max_parallel": 1`, hindi na bumubukas ang Chromium sa simula.
+
+### 2026.12.5.25 (desisyon ni Ian, 2026-12-24)
+- **Activation link galing sa ERP:** pagkalabas ng "activation link", tinatanong ng program ang ERP (`POST /api/pnp-runner/nbi/activation-link`). Binabasa ng ERP ang online@primadz.com, hinahanap ang "Membership Confirmation" na para sa email ng client sa ERP, at **link lang** ang ibinabalik (null habang wala pang email).
+- Ibinibigay lang ng ERP ang link sa PC na nag-e-encode ng client na iyon (`IN_PROGRESS`). Sinusuri ng ERP at ng program na NBI ang link (`nbi-clearance.io`, `nbi-clearance.com`, `clearance.nbi.gov.ph`, may `/activate/`). Kapag nagpalit ng domain ang NBI: palitan ang dalawang listahan (`ACTIVATION_LINK_RE` dito, `NBI_HOSTS` sa `src/server/nbiActivationLink.ts` ng ERP).
+- **Backup = webmail**, gaya ng dati: lumang ERP, walang naka-set na password ng online@, dalawang sunod na error, walang email sa loob ng 90 segundo, o walang `success=1` sa loob ng 45 segundo pagkabukas ng link.

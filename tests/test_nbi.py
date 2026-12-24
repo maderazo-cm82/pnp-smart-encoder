@@ -180,6 +180,9 @@ class Q:
     def result(self, i, stage, remarks=""):
         results.append((i, stage, remarks))
 
+    def activation_link(self, i):
+        raise RuntimeError("ERP 404: Not Found")  # walang link mula sa ERP: webmail ang gagamitin
+
 
 from playwright.sync_api import sync_playwright
 
@@ -213,7 +216,7 @@ assert branch == "SAN PABLO LAGUNA"
 assert any("webmail" in l for l in logs), "webmail opens for the activation link"
 from urllib.parse import parse_qs, urlparse
 ml = parse_qs(urlparse(MAIL_LOGINS[0]).query) if MAIL_LOGINS else {}
-assert ml.get("u") == ["all.mail@primadz.com"] and ml.get("p") == ["office-pass"], "webmail login: catch-all + office password"
+assert ml.get("u") == ["online@primadz.com"] and ml.get("p") == ["office-pass"], "webmail login: catch-all + office password"
 assert any("Activate Account" in l for l in logs)
 assert any("Na-activate" in l for l in logs), "activation detected"
 assert signin == FORM["email"] + "|office-pass", "Sign In: client email + office password"

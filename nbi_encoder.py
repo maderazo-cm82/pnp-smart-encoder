@@ -7,8 +7,8 @@ pinupunan ang NBI: register, profile, NBI branch, hanggang sa QR / Reference # n
 Mga patakaran (desisyon ni Christian, 2026-12-02; docs/nbi-flow.md):
 - **Naka-install na Google Chrome** ang ginagamit (pumapasa roon ang reCAPTCHA).
 - Automatic ang mga popup (I AGREE, Close, AGREE, Not now), **maliban sa PROFILE PREVIEW** (encoder ang SUBMIT).
-- Ang ENCODER ang nagta-type ng password, sumasagot ng reCAPTCHA, naglalagay ng OTP (SMS) at
-  nagbubukas ng activation link sa email.
+- Ang ENCODER ang sumasagot ng reCAPTCHA at naglalagay ng OTP (SMS).
+- Activation link: galing sa ERP; webmail ang backup (tingnan ang Nbi.watch_activation).
 - GCash + Proceed lang ang pinipindot ng program para lumabas ang QR / Reference #. **Hindi kailanman
   nagbabayad ang program.** Ang encoder ang magbabayad sa GCash app, tapos pipindot ng **PAID**.
 - Ang eksaktong value ng bawat field ay galing sa ERP (nbiForm), ayon sa src/utils/pnpNbi.ts.
@@ -32,6 +32,12 @@ IDLE_CLOSE_SECONDS = 30  # isinasara ang Chrome kapag wala nang NBI na nakapila
 LOCK_NAME = "nbi.lock"
 WEBMAIL = "https://webmail.hostinger.com/"
 WEBMAIL_USER = "online@primadz.com"  # catch-all: dito pumapasok ang activation email ng lahat ng client
+# Ang activation link ay galing sa ERP (binabasa nito ang online@). Webmail lang kapag hindi ito maibigay ng ERP.
+ERP_LINK_WAIT_SECONDS = 90   # hihintayin ang email sa ERP nang ganito katagal, saka webmail
+ERP_LINK_OPEN_SECONDS = 45   # nabuksan ang link pero walang "success=1": webmail
+ERP_LINK_POLL_SECONDS = 4
+ACTIVATION_LINK_RE = re.compile(
+    r"https://([a-z0-9-]+\.)*(nbi-clearance\.(io|com)|clearance\.nbi\.gov\.ph)/([^?#]*/)?activate/", re.I)
 ACTIVATION_RE = re.compile(r"ACTIVATION LINK|ACCOUNT ACTIVATION", re.I)
 
 
@@ -210,6 +216,12 @@ class NbiQueue:
 
     def flush_pending(self) -> int:
         return self.pending.flush(self.token)
+
+    def activation_link(self, item_id: str) -> str:
+        """Activation link ng client mula sa ERP, o "" kapag wala pang email. RuntimeError kapag hindi maibigay ng ERP."""
+        r = http_json("POST", f"{self.base}/api/pnp-runner/nbi/activation-link", self.token,
+                      {"id": item_id, "runnerId": self.runner_id, "machineId": self.machine_id})
+        return str(r.get("link") or "")
 
 
 # ---------------------------------------------------------------------------
@@ -782,8 +794,12 @@ class Nbi:
     def logged_in(self) -> bool:
         return any(x in self.page.url for x in ("/profile", "/appointment", "/transactions"))
 
-    webmail_opened = False
+    activation_seen = False  # lumabas na ang "ACTIVATION LINK" sa page (tapos na ang OTP)
     activated = False
+    link_source = None       # () -> link mula sa ERP, o "" kapag wala pa; None = webmail agad
+    _erp_link = None         # {"link", "failed"}: isinusulat ng thread na nagtatanong sa ERP
+    _erp_asked_at = 0.0
+    _erp_opened_at = 0.0
     mail_password = ""  # password ng office (pareho sa PNP); hindi ini-log
     mail_user = WEBMAIL_USER
     _webmail = None
@@ -792,22 +808,22 @@ class Nbi:
     _mail_last = 0.0
 
     def watch_activation(self, email: str):
-        """Pagka-OTP: binubuksan ang webmail (Hostinger) ng online@primadz.com (catch-all) gamit ang password ng
+        """Pagka-OTP: hinihingi sa ERP ang activation link ng client at binubuksan sa bagong tab. Kapag hindi ito
+        maibigay ng ERP, webmail ang gagamitin: binubuksan ang online@primadz.com (catch-all) gamit ang password ng
         office, hinahanap ang "Membership Confirmation" para sa email ng client (mula sa ERP) at pinipindot ang
         Activate Account. Kapag nakita ang /email-verification?success=1: isinasara ang tab na iyon, bumabalik sa NBI
         tab at nagsa-Sign In gamit ang email ng client at ang password ng office.
         Kapag may hindi magawa, ang encoder ang gagawa sa webmail tab."""
         p = self.page
         ctx = p.context
-        if not self.webmail_opened and ACTIVATION_RE.search(self.text() or ""):
-            self.webmail_opened = True
-            try:
-                self._webmail = ctx.new_page()
-                self._webmail.goto(WEBMAIL, wait_until="commit", timeout=60000)
-                self._mail_step = "login"
-                self.log("Binuksan ang webmail para sa activation link.")
-            except Exception as e:
-                self.log(f"Hindi mabuksan ang webmail: {str(e).splitlines()[0][:120]}")
+        if not self.activation_seen and ACTIVATION_RE.search(self.text() or ""):
+            self.activation_seen = True
+            if self.link_source is None:
+                self._open_webmail()
+            else:
+                self._ask_erp_for_link()
+        if self._erp_link is not None and not self.activated:
+            self._erp_link_step()
         if self._webmail is not None and not self.activated and time.time() - self._mail_last > 1.5:
             self._mail_last = time.time()
             try:
@@ -847,6 +863,70 @@ class Nbi:
                     except Exception:
                         pass
                     break
+
+    def _open_webmail(self):
+        self._erp_link = None  # tapos na ang ERP; webmail na
+        try:
+            self._webmail = self.page.context.new_page()
+            self._webmail.goto(WEBMAIL, wait_until="commit", timeout=60000)
+            self._mail_step = "login"
+            self.log("Binuksan ang webmail para sa activation link.")
+        except Exception as e:
+            self.log(f"Hindi mabuksan ang webmail: {str(e).splitlines()[0][:120]}")
+
+    def _ask_erp_for_link(self):
+        """Hiwalay na thread ang nagtatanong sa ERP para hindi tumigil ang panel. Walang Playwright sa thread na ito."""
+        import threading
+        state = {"link": "", "failed": ""}
+        source, deadline = self.link_source, time.time() + ERP_LINK_WAIT_SECONDS
+
+        def ask():
+            errors = 0
+            while time.time() < deadline and self._erp_link is state:
+                try:
+                    link = source()
+                    errors = 0
+                except Exception as e:
+                    errors += 1
+                    why = (str(e).splitlines() or [e.__class__.__name__])[0][:120]
+                    # 4xx at 503: hindi magbabago sa pag-ulit (lumang ERP, walang naka-set na mailbox, ibang PC)
+                    if errors >= 2 or re.match(r"ERP (4\d\d|503)\b", why):
+                        state["failed"] = why
+                        return
+                    link = ""
+                if link:
+                    if ACTIVATION_LINK_RE.match(link):
+                        state["link"] = link
+                    else:
+                        state["failed"] = "hindi NBI ang link"
+                    return
+                time.sleep(ERP_LINK_POLL_SECONDS)
+
+        self._erp_link, self._erp_asked_at = state, time.time()
+        self.log("Hinihintay sa ERP ang activation link.")
+        threading.Thread(target=ask, daemon=True).start()
+
+    def _erp_link_step(self):
+        """Hindi ini-log ang link: kahit sinong may hawak nito ay makakapag-activate."""
+        now = time.time()
+        if self._erp_opened_at:
+            if now - self._erp_opened_at > ERP_LINK_OPEN_SECONDS:
+                self.log("Nabuksan ang link mula sa ERP pero hindi nakumpirma ang activation; webmail na.")
+                self._open_webmail()
+            return
+        state = self._erp_link
+        if state["link"]:
+            self._erp_opened_at = now
+            self.log("Nakuha sa ERP ang activation link; binubuksan.")
+            try:
+                self.page.context.new_page().goto(state["link"], wait_until="commit", timeout=60000)
+            except Exception:
+                self.log("Hindi mabuksan ang link mula sa ERP; webmail na.")
+                self._open_webmail()
+        elif state["failed"] or now - self._erp_asked_at > ERP_LINK_WAIT_SECONDS:
+            why = state["failed"] or f"walang email sa loob ng {ERP_LINK_WAIT_SECONDS} segundo"
+            self.log(f"Walang activation link mula sa ERP ({why}); webmail na.")
+            self._open_webmail()
 
     def _frames(self, page):
         return [page.main_frame] + [f for f in page.frames if f is not page.main_frame]
@@ -964,6 +1044,7 @@ def process(nb: Nbi, q: NbiQueue, item: dict):
     stop_btn, err_btn = STOP_BTN, ERR_BTN
     nb.client_name = name
     nb.paused = False
+    nb.link_source = lambda: q.activation_link(item["id"])
     nb.log(f"NBI: {name}")
     try:
         # Bawat client ay sariling tab: nasa sessionStorage ng tab ang login ng NBI ("token"; walang cookie,
@@ -995,14 +1076,15 @@ def process(nb: Nbi, q: NbiQueue, item: dict):
                    "by itself.</li>" if nb.captcha_auto_signup and not problems else
                    "<li>Answer the <b>reCAPTCHA</b>, then press <b>SIGN UP</b>.</li>") +
                 "<li>Type the <b>OTP</b> from the customer's SMS, then <b>SUBMIT</b>.</li>"
-                "<li>The program opens the <b>webmail</b> (online@primadz.com), finds the NBI email for "
-                f"<b>{esc(f.get('email', ''))}</b>, clicks <b>Activate Account</b> and signs in here by itself. "
-                "If it cannot, do it in the webmail tab (the link expires in about 10 minutes).</li></ol>"
+                "<li>The program gets the <b>activation link</b> sent to "
+                f"<b>{esc(f.get('email', ''))}</b> from the ERP, opens it and signs in here by itself. "
+                "If the ERP cannot give it, the program opens the <b>webmail</b> (online@primadz.com) and looks there. "
+                "If that also fails, do it in the webmail tab (the link expires in about 10 minutes).</li></ol>"
                 "If the email already has an NBI account, just <b>sign in</b>. The program continues by itself after sign in.<hr>"
                 + summary_html(item),
                 [err_btn, stop_btn],
                 done=lambda: nb.watch_activation(f.get("email", "")) or nb.logged_in()
-                or (refill < 3 and not nb.webmail_opened and nb.blank("first_name")),
+                or (refill < 3 and not nb.activation_seen and nb.blank("first_name")),
                 on_captcha_solved=lambda: nb.auto_sign_up(problems))
                 if a != "done" or nb.logged_in():
                     break
