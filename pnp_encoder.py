@@ -27,7 +27,7 @@ import erp_link
 import taskbar_alert
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.5.28"
+VERSION = "2026.12.5.29"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -3372,6 +3372,56 @@ def erp_login_email(ctx) -> str:
     return ""
 
 
+# Hindi natuloy ang ERP page: hindi natapos ang mga script nito, blangko, o nasa "Loading PRIMADZ Workspace" pa rin
+ERP_STUCK_JS = r"""
+() => {
+  const nav = performance.getEntriesByType('navigation')[0];
+  if (!nav || !nav.domContentLoadedEventStart) return true;
+  const text = (document.body && document.body.innerText || '').trim();
+  return !text || /Loading PRIMADZ Workspace/i.test(text);
+}
+"""
+
+
+class ErpWindowWatch:
+    """Nire-reload ang ERP window kapag naiwan itong naglo-load (hal. nawalang koneksyon sa isang file ng page).
+    Tinatawag ang check() sa main thread. Humahaba ang pagitan ng bawat ulit para makatapos ang mabagal na PC."""
+
+    def __init__(self, ctx, erp_url: str, wait: float = 25):
+        self.page = ctx.pages[0] if ctx is not None and ctx.pages else None
+        self.erp_url, self.first_wait, self.wait = erp_url, wait, wait
+        self.since: float | None = None
+
+    def _stuck(self) -> bool:
+        from urllib.parse import urlsplit
+        url = self.page.url
+        if not url.startswith("http"):
+            return url == "about:blank" or url.startswith("chrome-error")
+        if urlsplit(url).netloc != urlsplit(self.erp_url).netloc:
+            return False
+        return bool(self.page.evaluate(ERP_STUCK_JS))
+
+    def check(self):
+        try:
+            if self.page is None or self.page.is_closed():
+                return
+            if not self._stuck():
+                self.since, self.wait = None, self.first_wait
+                return
+            now = time.time()
+            if self.since is None:
+                self.since = now
+            if now - self.since < self.wait:
+                return
+            print("ERP window: hindi natuloy ang pag-load, nire-reload...")
+            self.wait = min(self.wait * 2, 120)
+            url = self.page.url if self.page.url.startswith("http") else self.erp_url
+            self.since = now
+            self.page.goto(url, wait_until="commit", timeout=10000)
+        except Exception:
+            pass  # susubukan ulit sa susunod na check
+
+
 ERP_USER_HOOK = None  # tinatawag bawat ikot: kinukuha ulit ang naka-login sa ERP (kapag nagpalit ng encoder)
 
 
@@ -3558,11 +3608,17 @@ def open_erp_window(pw, here: Path, erp_url: str):
                 pg.on("dialog", keep)
             ctx.on("page", lambda pg: pg.on("dialog", keep))
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
-            page.goto(erp_url, wait_until="domcontentloaded")
-            print("ERP window: bukas sa kaliwa ng screen")
-            return ctx
         except Exception as e:
             print(f"Hindi mabuksan ang ERP window ({channel or 'chromium'}): {str(e).splitlines()[0]}")
+            continue
+        # Bukas na ang window: hindi na lilipat sa ibang browser kahit mabagal ang ERP (naka-lock ang erp-profile).
+        # Hindi hinihintay matapos ang page; ErpWindowWatch ang uulit kapag hindi ito natuloy.
+        try:
+            page.goto(erp_url, wait_until="commit", timeout=20000)
+            print("ERP window: bukas sa kaliwa ng screen")
+        except Exception as e:
+            print(f"ERP window: mabagal ang koneksyon sa ERP, uulitin ({str(e).splitlines()[0]})")
+        return ctx
     return None
 
 
@@ -3671,6 +3727,38 @@ def apply_update(here: Path, data: dict) -> bool:
     return True
 
 
+UPDATE_SECONDS = 60  # pinakamatagal na paghihintay sa update bago ituloy ang kasalukuyang bersyon
+
+
+def fetch_update(url: str, token: str) -> dict:
+    """Kinukuha ang update nang may hangganan ang KABUUANG oras (ang timeout ng koneksyon ay bawat basa lang)."""
+    import http.client
+    out: dict = {}
+
+    def run():
+        for wait in (1, 3, None):  # pag-download lang ito, kaya ligtas ulitin kapag naputol (hal. WinError 10054)
+            try:
+                out["data"] = http_json("GET", url, token)
+                return
+            except (OSError, http.client.HTTPException, ValueError) as e:
+                if wait is None:
+                    out["error"] = e
+                    return
+                print(f"[UPDATE] Naputol ang koneksyon ({e}). Uulitin...")
+                time.sleep(wait)
+            except Exception as e:  # sumagot ang ERP nang may error: huwag ulitin
+                out["error"] = e
+                return
+    t = threading.Thread(target=run, daemon=True, name="self-update")
+    t.start()
+    t.join(UPDATE_SECONDS)
+    if "error" in out:
+        raise out["error"]
+    if "data" not in out:
+        raise TimeoutError(f"lampas {UPDATE_SECONDS}s ang pag-download; susubukan ulit sa susunod na bukas")
+    return out["data"]
+
+
 def self_update(cfg: dict, here: Path, entry: str = "pnp_encoder.py"):
     """Sa pagbukas: kung may bagong bersyon sa ERP, i-download, palitan ang package at buksan ulit.
     Hindi kailanman pinipigilan ang encode: kapag may problema, tuloy sa kasalukuyang bersyon."""
@@ -3679,8 +3767,9 @@ def self_update(cfg: dict, here: Path, entry: str = "pnp_encoder.py"):
         return
     try:
         platform = "mac" if sys.platform == "darwin" else "windows"
-        data = http_json("GET", f"{str(cfg['erp_url']).rstrip('/')}/api/pnp-runner/update"
-                                f"?have={VERSION}&platform={platform}", cfg["runner_token"])
+        print("Tinitingnan kung may update...")
+        data = fetch_update(f"{str(cfg['erp_url']).rstrip('/')}/api/pnp-runner/update"
+                            f"?have={VERSION}&platform={platform}", cfg["runner_token"])
         if not apply_update(here, data):
             return
     except Exception as e:
@@ -3950,8 +4039,9 @@ class Background:
         self._thread = threading.Thread(target=run, daemon=True, name="erp-start")
         self._thread.start()
 
-    def wait(self, stop: threading.Event):
+    def wait(self, stop: threading.Event, tick=lambda: None):
         while self._thread.is_alive() and not stop.is_set():
+            tick()
             self._thread.join(0.2)
         if self.error is not None:
             raise self.error
@@ -4161,9 +4251,10 @@ def main():
             hide_terminal(here, cfg)  # bago ang ERP window: hindi nakaharang ang terminal habang kumokonekta sa ERP
         if LAYOUT["side_by_side"] and cfg.get("open_erp_window", True) and cfg.get("erp_url"):
             erp_ctx = open_erp_window(pw, here, cfg["erp_url"])
+        erp_watch = ErpWindowWatch(erp_ctx, str(cfg.get("erp_url") or ""))
         if erp_side is not None:
             try:
-                erp_side.wait(STOP_EVENT)
+                erp_side.wait(STOP_EVENT, erp_watch.check)
             except Exception as e:
                 print("Hindi makuha ang listahan:", e)
                 ask_retry(f"Hindi makuha ang listahan: {e}")
@@ -4184,6 +4275,7 @@ def main():
             def _erp_user_hook():
                 if erp_ctx is None:
                     return account.current or store.erp_user
+                erp_watch.check()
                 set_erp_this_pc(erp_ctx, getattr(store, "runner_id", ""))  # pagkatapos ng login/reload ng ERP
                 return account.window(erp_login_email(erp_ctx))
             ERP_USER_HOOK = _erp_user_hook

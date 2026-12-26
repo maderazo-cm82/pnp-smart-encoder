@@ -123,25 +123,36 @@ def show_console():
         _show(True)
 
 
-def _load_pystray():
+def _have_pystray() -> bool:
     try:
         import pystray  # noqa: F401
         from PIL import Image  # noqa: F401
         return True
     except Exception:
-        pass
-    print("[tray] Ini-install ang pystray at Pillow para sa icon sa notification area (isang beses lang)...")
+        return False
+
+
+def _install_pystray():
     try:
-        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pystray", "Pillow"],
-                       capture_output=True, timeout=300)
-        import importlib
-        importlib.invalidate_caches()
-        import pystray  # noqa: F401
-        from PIL import Image  # noqa: F401
-        return True
+        r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pystray", "Pillow"],
+                           capture_output=True, timeout=300)
+        if r.returncode:
+            print("[tray] Hindi ma-install ang pystray. Mananatiling bukas ang terminal.")
     except Exception as e:
         print(f"[tray] Hindi ma-install ({e}). Mananatiling bukas ang terminal.")
-        return False
+    import importlib
+    importlib.invalidate_caches()
+
+
+def _load_pystray() -> bool:
+    """Kapag wala pa ang pystray, ini-install ito sa LIKOD: hindi dapat hintayin ng pagbukas ng Smart Encoder."""
+    if _have_pystray():
+        return True
+    if _state.get("installer") is None:
+        print("[tray] Ini-install ang pystray at Pillow sa likod (isang beses lang). Bukas muna ang terminal.")
+        _state["installer"] = threading.Thread(target=_install_pystray, daemon=True, name="tray-install")
+        _state["installer"].start()
+    return False
 
 
 def _image(here: Path):
