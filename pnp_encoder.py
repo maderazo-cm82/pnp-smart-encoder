@@ -27,7 +27,7 @@ import erp_link
 import taskbar_alert
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.5.27"
+VERSION = "2026.12.5.28"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -3918,6 +3918,24 @@ def single_instance(here: Path) -> bool:
     return True
 
 
+def hide_terminal(here: Path, cfg: dict):
+    """Windows: terminal sa notification area (config "tray": false para i-off)."""
+    try:
+        import tray
+        tray.start(here, cfg, on_quit=STOP_EVENT.set)
+    except Exception as e:
+        print(f"[tray] {e}")
+
+
+def show_terminal(stop: bool = False):
+    """Ipinapakita ulit ang terminal. stop: inaalis din ang icon (matatapos na ang program)."""
+    try:
+        import tray
+        tray.stop() if stop else tray.show_console()
+    except Exception:
+        pass
+
+
 class Background:
     """Pinapatakbo ang fn sa likod. wait(): hinihintay matapos (o ma-set ang stop); inilalabas ang error ng fn."""
 
@@ -4139,6 +4157,8 @@ def main():
     max_par = max(1, int(cfg.get("max_parallel", 3) or 1)) if use_erp else 1
     with sync_playwright() as pw:
         erp_ctx = None
+        if erp_from_window:
+            hide_terminal(here, cfg)  # bago ang ERP window: hindi nakaharang ang terminal habang kumokonekta sa ERP
         if LAYOUT["side_by_side"] and cfg.get("open_erp_window", True) and cfg.get("erp_url"):
             erp_ctx = open_erp_window(pw, here, cfg["erp_url"])
         if erp_side is not None:
@@ -4168,6 +4188,7 @@ def main():
                 return account.window(erp_login_email(erp_ctx))
             ERP_USER_HOOK = _erp_user_hook
             if erp_ctx is None:
+                show_terminal()  # sa terminal ilalagay ang username
                 print("[!] Hindi mabuksan ang ERP window.")
                 store.erp_user = str(cfg.get("erp_username") or "").strip()
                 if not store.erp_user:
@@ -4202,12 +4223,7 @@ def main():
                                profile_checkpoint=prof_cp, schedule_checkpoint=sched_cp,
                                keep_open_on_error=bool(cfg.get("keep_open_on_error", True)))
 
-            # Windows: terminal sa notification area (config "tray": false para i-off)
-            try:
-                import tray
-                tray.start(here, cfg, on_quit=STOP_EVENT.set)
-            except Exception as e:
-                print(f"[tray] {e}")
+            hide_terminal(here, cfg)
             try:
                 bg_slots = background_slots_from(cfg)
                 if bg_slots:
@@ -4216,12 +4232,8 @@ def main():
                           "Config: \"background_parallel\" (0 = off).")
                 run_parallel(store, queue, handled, max_par, watch, make_enc, name, background_slots=bg_slots)
             finally:
-                try:
-                    import tray
-                    if not RUN_STATE["takeover"]:
-                        tray.stop()  # ipakita ulit ang terminal bago matapos
-                except Exception:
-                    pass
+                if not RUN_STATE["takeover"]:
+                    show_terminal(stop=True)  # ipakita ulit ang terminal bago matapos
             print("Tapos. Na-update ang ERP.")
             return
         browser = launch_browser(pw)
@@ -4269,7 +4281,11 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    finally:
+        if not RUN_STATE["takeover"]:
+            show_terminal(stop=True)  # kahit saan natapos: makita ang mensahe at ang "pause" ng run.bat
     if RUN_STATE["takeover"]:  # pinalitan ng bagong bukas: isara ang terminal na ito (walang "pause")
         try:
             import tray
