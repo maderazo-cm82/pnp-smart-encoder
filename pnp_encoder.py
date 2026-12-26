@@ -25,9 +25,10 @@ from pathlib import Path
 import captcha_watch
 import erp_link
 import taskbar_alert
+import work_hint
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.5.29"
+VERSION = "2026.12.5.30"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -768,6 +769,7 @@ class ErpStore:
     machine_id = ""
     conflict = False
     background_supported: bool | None = None
+    open_ids: list = []  # mga applicant na bukas na sa PC na ito (hindi binibilang na naghihintay)
 
     def background_record(self, exclude: list | None = None) -> "Record | None":
         """QR auto-encode: isang customer mula sa Clearance QR form (claim na may background:true).
@@ -817,7 +819,10 @@ class ErpStore:
         try:
             r = http_json("POST", f"{self.base}/api/pnp-runner/heartbeat", self.token, {
                 "runnerId": self.runner_id, "branch": self.branch, "encoder": encoder,
-                "erpUser": self.erp_user, "busy": busy, "version": VERSION, "machineId": self.machine_id})
+                "erpUser": self.erp_user, "busy": busy, "version": VERSION, "machineId": self.machine_id,
+                "wantWork": True, "tplRunnerId": work_hint.tpl_runner_id, "includeErrors": bool(self.include_errors),
+                "excludeIds": list(self.open_ids)})
+            work_hint.update((r or {}).get("work"))
             c = bool((r or {}).get("conflict"))
             if c and not self.conflict:
                 print(f"[!] May IBANG computer na online na may parehong PC ID ({self.runner_id}). "
@@ -3278,8 +3283,15 @@ def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc,
                 started = True
                 waiting_msg = False
             pending = []
+            # Isang tanong sa ERP: online ang PC, at kung may naghihintay (PNP, QR, NBI, PrimeOne). Saka lang mag-claim.
+            with lock:
+                store.open_ids = list(active)
+                busy = len(active) - len(bg_active)  # ang background window ay hindi binibilang na busy
+            refresh_erp_user(store)
+            store.heartbeat(getattr(store, "erp_user", "") or ("" if ERP_USER_HOOK else name), busy=busy > 0)
             # QR auto-encode: hiwalay na naka-minimize na window, kahit busy ang mga nakikitang window
-            if free_bg and hasattr(store, "background_record") and time.time() - last_bg_poll >= BACKGROUND_POLL_SECONDS:
+            if free_bg and hasattr(store, "background_record") and time.time() - last_bg_poll >= BACKGROUND_POLL_SECONDS \
+                    and work_hint.should_ask("qr"):
                 last_bg_poll = time.time()
                 with lock:
                     ids = list(active)
@@ -3298,7 +3310,7 @@ def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc,
                 busy = len(active) - len(bg_active)  # ang background window ay hindi binibilang na busy
             RUN_STATE["busy"] = busy
             _tell_nbi_pnp_open(busy)
-            if busy < max_par:
+            if busy < max_par and work_hint.should_ask("pnp"):
                 try:
                     pending = [r for r in store.records(exclude=ids) if r.status in RESUMABLE]
                 except Exception as e:
@@ -3310,8 +3322,6 @@ def run_parallel(store, queue, handled: set, max_par: int, watch: int, make_enc,
             if not waiting_msg and busy == 0:
                 print(f"Naghihintay ng applicant mula sa POS (bawat {watch or 3}s). Ctrl+C para huminto.")
                 waiting_msg = True
-            refresh_erp_user(store)
-            store.heartbeat(getattr(store, "erp_user", "") or ("" if ERP_USER_HOOK else name), busy=busy > 0)
             if hasattr(store, "check_online") and time.time() - getattr(store, "_last_check", 0) > 60:
                 store._last_check = time.time()
                 msg = store.check_online()
@@ -4174,12 +4184,17 @@ def main():
             queue = []
         if hasattr(store, "heartbeat"):
             store.heartbeat(hb_name())
-            # "Online" bawat 30s kahit abala sa isang applicant, para hindi magmukhang offline ang PC na ito sa ERP
+            # "Online" kahit abala sa isang applicant o nasa login pa, para hindi magmukhang offline ang PC na ito sa ERP.
+            # Kapag tumatakbo na ang run_parallel, siya ang nagpapadala bawat ilang segundo at wala nang idinadagdag dito.
             import threading
 
             def _keep_alive():
+                last_beat = time.time()
                 while True:
-                    time.sleep(30)
+                    time.sleep(5)
+                    if work_hint.age() < 10 or time.time() - last_beat < 10:
+                        continue
+                    last_beat = time.time()
                     try:
                         store.heartbeat(hb_name(), busy=True)
                     except Exception:
