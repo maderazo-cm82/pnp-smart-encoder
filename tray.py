@@ -163,6 +163,9 @@ def start(here: Path, cfg: dict, on_quit, title: str = "Smart Encoder") -> bool:
     on_quit: tinatawag kapag pinili ang Quit (hinto ang lahat). Ibinabalik kung naitago ang terminal."""
     if not sys.platform.startswith("win") or not _console():
         return False
+    if _state["icon"] is not None:  # nasa notification area na: itago lang ulit ang terminal
+        _show(False)
+        return True
     set_console_icon(here)
     if cfg.get("tray") is False:
         return False

@@ -41,6 +41,7 @@ def run_main(email, on_window=lambda: None, fail=""):
          mock.patch.object(pe, "http_json", http), mock.patch.object(pe, "self_update"), \
          mock.patch.object(pe, "single_instance", return_value=True), mock.patch.object(pe, "ensure_launcher"), \
          mock.patch.object(pe, "open_erp_window", window), mock.patch.object(pe.erp_link, "start"), \
+         mock.patch.object(pe, "hide_terminal", lambda *a: events.append("HIDE")), \
          mock.patch.object(pe, "ask_retry", lambda m: events.append("ASK")), \
          mock.patch("playwright.sync_api.sync_playwright", mock.MagicMock()), \
          mock.patch.object(pe, "run_parallel", lambda *a, **k: events.append("RUN")):
@@ -52,9 +53,30 @@ def run_main(email, on_window=lambda: None, fail=""):
 
 def test_window_does_not_wait_for_erp():
     ev, _ = run_main("a@b.c")
-    assert ev[0] == "WINDOW", ev
+    assert ev[:2] == ["HIDE", "WINDOW"], ev  # nakatago na ang terminal paglabas ng ERP window
     # bago mag-encode: tapos na ang session-start (hindi kusang ie-encode ang mga naiwan) at ang unang claim
     assert ev.index("session-start") < ev.index("claim") < ev.index("RUN"), ev
+
+
+def test_terminal_has_one_icon_and_comes_back():
+    import tray
+    shown = []
+    icons = []
+
+    class Icon:
+        visible = True
+        def __init__(self, *a): icons.append(self)
+        def run(self, setup): setup(self)
+        def notify(self, *a): pass
+        def stop(self): pass
+    fake = mock.Mock(Icon=Icon)
+    def show(v): shown.append(v); tray._state["hidden"] = not v
+    with mock.patch.dict(sys.modules, {"pystray": fake}), mock.patch.object(tray.sys, "platform", "win32"), \
+         mock.patch.object(tray, "_console", return_value=1), mock.patch.object(tray, "set_console_icon"), \
+         mock.patch.object(tray, "_load_pystray", return_value=True), mock.patch.object(tray, "_image"), \
+         mock.patch.object(tray, "_show", show):
+        pe.hide_terminal(Path("."), {}); pe.show_terminal(); pe.hide_terminal(Path("."), {}); pe.show_terminal(stop=True)
+    assert shown == [False, True, False, True] and len(icons) == 1, (shown, len(icons))
 
 
 def test_reopen_while_waiting_for_login_closes_now():
