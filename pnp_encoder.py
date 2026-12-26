@@ -386,28 +386,82 @@ def _new_ssl_context():
         return ssl.create_default_context()
 
 
+_CONNECTIONS = threading.local()  # isang bukas na koneksyon sa ERP bawat thread
+REUSE_SECONDS = 50  # mas matagal na walang gamit: magbukas ng bago
+
+
+def _erp_connection(parts):
+    """Ang bukas pang koneksyon ng thread na ito, o bago. Ang bawat bagong koneksyon ay ilang palitan ng packet;
+    kapag may nawawalang packet ang internet ng office, doon nauubos ang ilang segundo (2026-12-26)."""
+    import http.client
+    import select
+    key = (parts.scheme, parts.netloc)
+    conn = getattr(_CONNECTIONS, "conn", None)
+    if conn is not None:
+        fresh = getattr(_CONNECTIONS, "key", None) == key and time.time() - _CONNECTIONS.used < REUSE_SECONDS
+        try:  # may mababasa kahit walang tinatanong = isinara na ng server
+            if fresh and conn.sock is not None and not select.select([conn.sock], [], [], 0)[0]:
+                return conn
+        except (OSError, ValueError):
+            pass
+        _drop_connection()
+    if parts.scheme == "https":
+        conn = http.client.HTTPSConnection(parts.netloc, timeout=30, context=_ssl_context())
+    else:
+        conn = http.client.HTTPConnection(parts.netloc, timeout=30)
+    _CONNECTIONS.conn, _CONNECTIONS.key = conn, key
+    return conn
+
+
+def _drop_connection():
+    conn, _CONNECTIONS.conn = getattr(_CONNECTIONS, "conn", None), None
+    if conn is not None:
+        conn.close()
+
+
+def _send(method: str, url: str, headers: dict, data: bytes | None) -> tuple[int, str, bytes]:
+    """(status, reason, body). Hindi inuulit ang tanong kapag pumalya: baka natanggap na ito ng ERP (hal. claim)."""
+    import urllib.error
+    import urllib.request
+    from urllib.parse import urlsplit
+    parts = urlsplit(url)
+    if parts.scheme in urllib.request.getproxies() and not urllib.request.proxy_bypass(parts.hostname or ""):
+        req = urllib.request.Request(url, data=data, method=method, headers=headers)  # PC na may proxy: dating paraan
+        try:
+            with urllib.request.urlopen(req, timeout=30, context=_ssl_context()) as r:
+                return r.status, r.reason, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, str(e.reason), e.read()
+    conn = _erp_connection(parts)
+    try:
+        conn.request(method, (parts.path or "/") + (f"?{parts.query}" if parts.query else ""), body=data, headers=headers)
+        r = conn.getresponse()
+        out = r.status, r.reason, r.read()
+    except BaseException:
+        _drop_connection()
+        raise
+    _CONNECTIONS.used = time.time()
+    return out
+
+
 def http_json(method: str, url: str, token: str, body: dict | None = None) -> dict:
     import json
-    import urllib.request
-    import urllib.error
     data = json.dumps(body).encode("utf-8") if body is not None else None
-    req = urllib.request.Request(url, data=data, method=method, headers={
-        "X-PNP-Runner-Token": token, "Content-Type": "application/json", "Accept": "application/json",
-        "User-Agent": "PNP-Auto-Encoder/1.0"})
     t_call = time.time()
-    try:
-        with urllib.request.urlopen(req, timeout=30, context=_ssl_context()) as r:
-            out = json.loads(r.read().decode("utf-8"))
-        took = time.time() - t_call
-        if took >= 3:  # bakit mabagal: ERP o network ng PC na ito?
-            print(f"[TIMING] Mabagal ang ERP: {method} {url.split('/api/')[-1].split('?')[0]} = {took:.1f}s")
-        return out
-    except urllib.error.HTTPError as e:
+    status, reason, raw = _send(method, url, {
+        "X-PNP-Runner-Token": token, "Content-Type": "application/json", "Accept": "application/json",
+        "User-Agent": "PNP-Auto-Encoder/1.0"}, data)
+    if not 200 <= status < 300:
         try:
-            msg = json.loads(e.read().decode("utf-8")).get("error")
+            msg = json.loads(raw.decode("utf-8")).get("error")
         except Exception:
             msg = ""
-        raise RuntimeError(f"ERP {e.code}: {msg or e.reason}") from None
+        raise RuntimeError(f"ERP {status}: {msg or reason}")
+    out = json.loads(raw.decode("utf-8"))
+    took = time.time() - t_call
+    if took >= 3:  # bakit mabagal: ERP o network ng PC na ito?
+        print(f"[TIMING] Mabagal ang ERP: {method} {url.split('/api/')[-1].split('?')[0]} = {took:.1f}s")
+    return out
 
 
 # Mga detalye na puwedeng i-edit sa checkpoint panel: (label sa Record, susi sa ERP profile, haba)
