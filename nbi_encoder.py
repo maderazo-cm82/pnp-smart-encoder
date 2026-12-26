@@ -24,6 +24,7 @@ from datetime import datetime
 from pathlib import Path
 
 import captcha_watch
+import work_hint
 from pnp_encoder import PANEL_JS, PANEL_LOGO, VERSION, PendingResults, esc, http_json, load_config, post_result, with_sandbox
 
 SITE = "https://clearance.nbi.gov.ph"
@@ -1337,7 +1338,7 @@ def run_loop(q: NbiQueue, here: Path, log, should_stop=lambda: False, slot: int 
                 try:
                     with busy_lock:
                         exclude = list(busy)
-                    item = q.claim(exclude)
+                    item = q.claim(exclude) if work_hint.should_ask("nbi") else None
                     if item:
                         with busy_lock:
                             busy.add(item["id"])
@@ -1359,7 +1360,7 @@ def run_loop(q: NbiQueue, here: Path, log, should_stop=lambda: False, slot: int 
                     if not waiting and slot == 0:
                         log(f"Naghihintay ng NPC + NBI para sa PC na ito ({q.runner_id})...")
                     waiting = True
-                    time.sleep(POLL_SECONDS)
+                    work_hint.sleep("nbi", POLL_SECONDS)
                     continue
                 waiting = False
                 idle_since = None

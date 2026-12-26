@@ -7,7 +7,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-COMMON = ["pnp_encoder.py", "primeone_encoder.py", "nbi_encoder.py", "webmail.py", "instance.py", "tray.py", "site_watch.py", "captcha_watch.py", "taskbar_alert.py", "erp_link.py", "requirements.txt", "config.example.json",
+COMMON = ["pnp_encoder.py", "primeone_encoder.py", "nbi_encoder.py", "webmail.py", "instance.py", "tray.py", "site_watch.py", "captcha_watch.py", "taskbar_alert.py", "erp_link.py", "work_hint.py", "requirements.txt", "config.example.json",
           "assets/icon.ico", "assets/panel-logo.png"]
 # icon.icns: Mac lang (620 KB; sa Windows ito dati ang 3/4 ng dina-download na update)
 PACKAGES = {  # platform: (folder sa loob ng ZIP, mga file)

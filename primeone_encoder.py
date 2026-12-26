@@ -20,6 +20,7 @@ from datetime import datetime
 from pathlib import Path
 
 import captcha_watch
+import work_hint
 from pnp_encoder import PANEL_JS, PANEL_LOGO, VERSION, esc, http_json, load_config, self_update, with_sandbox
 
 SITE = "https://primeone.com.ph"
@@ -591,7 +592,7 @@ def run_queue(here: Path, q: TplQueue, log, inline: bool = False):
         try:
             while True:
                 try:
-                    item, busy = q.claim()
+                    item, busy = q.claim() if work_hint.should_ask("tpl") else (None, None)
                 except Exception as e:
                     log(f"Hindi makuha ang pila sa ERP (susubukan ulit): {e}")
                     time.sleep(POLL_SECONDS * 3)
@@ -604,7 +605,7 @@ def run_queue(here: Path, q: TplQueue, log, inline: bool = False):
                         log(f"May ine-encode sa ibang PC ({busy.get('runnerId')}: {busy.get('customerName')})."
                             if busy else "Naghihintay ng Encode mula sa ERP (TPL POS and Database)...")
                         waiting = True
-                    time.sleep(POLL_SECONDS)
+                    work_hint.sleep("tpl", POLL_SECONDS)
                     continue
                 waiting = False
                 idle_since = None
@@ -664,6 +665,7 @@ def start_in_background(pc_runner_id: str, cfg: dict, here: Path, log_print=prin
         return False
     log = make_logger(here, log_print, "[TPL] ")
     q = TplQueue(cfg["erp_url"], cfg["runner_token"], f"{pc_runner_id}-TPL")
+    work_hint.tpl_runner_id = q.runner_id  # isasama sa heartbeat ng PNP
 
     def worker():
         while True:  # kapag may hindi inaasahang error, magsisimula ulit pagkalipas ng ilang segundo
