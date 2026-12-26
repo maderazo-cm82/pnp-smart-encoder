@@ -27,7 +27,7 @@ import erp_link
 import taskbar_alert
 
 # Bersyon ng program. Itaas ito bago i-upload sa ERP (Operations > Automation Updates).
-VERSION = "2026.12.5.26"
+VERSION = "2026.12.5.27"
 
 BASE = "https://pnpclearance.ph"
 PH_TZ = timezone(timedelta(hours=8))
@@ -359,7 +359,18 @@ STATUS_TO_STAGE = {v: k for k, v in STAGE_TO_STATUS.items()}
 STATUS_TO_STAGE["Ready"] = "PENDING"
 
 
+_SSL_CONTEXT = None
+
+
 def _ssl_context():
+    """Iisang SSL context sa buong takbo: mabagal itong gawin ulit sa bawat tawag sa ERP."""
+    global _SSL_CONTEXT
+    if _SSL_CONTEXT is None:
+        _SSL_CONTEXT = _new_ssl_context()
+    return _SSL_CONTEXT
+
+
+def _new_ssl_context():
     """Gamitin ang trust store ng OS (macOS Keychain / Windows) kung puwede,
     dahil kaya nitong kumpletuhin ang certificate chain. Fallback: certifi."""
     import ssl
@@ -3853,6 +3864,27 @@ def single_instance(here: Path) -> bool:
     return True
 
 
+class Background:
+    """Pinapatakbo ang fn sa likod. wait(): hinihintay matapos (o ma-set ang stop); inilalabas ang error ng fn."""
+
+    def __init__(self, fn):
+        self.error: Exception | None = None
+
+        def run():
+            try:
+                fn()
+            except Exception as e:
+                self.error = e
+        self._thread = threading.Thread(target=run, daemon=True, name="erp-start")
+        self._thread.start()
+
+    def wait(self, stop: threading.Event):
+        while self._thread.is_alive() and not stop.is_set():
+            self._thread.join(0.2)
+        if self.error is not None:
+            raise self.error
+
+
 def main():
     global USE_TK
     here = Path(__file__).resolve().parent
@@ -3889,42 +3921,45 @@ def main():
                          str(cfg.get("branch", "")).upper(), bool(cfg.get("include_errors")),
                          runner_id=resolve_runner_id(cfg, here))
         store.machine_id = machine_id(here)
-        # Iisang PC ID lang bawat computer: kapag may ibang computer na online na may parehong ID (hal. kinopya ang
-        # config.json), kusang lilipat ang PC na ito sa sariling ID (PC ID + pangalan ng computer).
-        if store.heartbeat(""):
-            new_id = f"{store.runner_id}-{computer_pc_id()}"[:80]
-            if new_id != store.runner_id:
-                print(f"[!] Ang PC ID na {store.runner_id} ay gamit ng ibang computer. Ang PC na ito ay {new_id} na.")
-                store.runner_id = new_id
+
+        def connect_erp():
+            # Iisang PC ID lang bawat computer: kapag may ibang computer na online na may parehong ID (hal. kinopya ang
+            # config.json), kusang lilipat ang PC na ito sa sariling ID (PC ID + pangalan ng computer).
+            if store.heartbeat(""):
+                new_id = f"{store.runner_id}-{computer_pc_id()}"[:80]
+                if new_id != store.runner_id:
+                    print(f"[!] Ang PC ID na {store.runner_id} ay gamit ng ibang computer. Ang PC na ito ay {new_id} na.")
+                    store.runner_id = new_id
+                    try:
+                        import json
+                        saved = load_config(here)
+                        saved["runner_id"] = new_id
+                        (here / "config.json").write_text(json.dumps(saved, indent=2), encoding="utf-8")
+                    except Exception:
+                        pass
+                    store.heartbeat("")
+            print(f"PC ID ng computer na ito: {store.runner_id}")
+            print("ERP: " + store.check_online())
+            store.session_start()  # hindi kusang ie-encode ang mga naiwang naka-approve: Approve ulit sa Encoders Hub
+            # NBI (NPC + NBI): tumatakbo sa loob ng program na ito, gamit ang parehong PC ID ng PNP.
+            # Pagka-DONE ng PNP, kukunin agad ang NBI at bubuksan ang Google Chrome.
+            if cfg.get("run_nbi", True):
                 try:
-                    import json
-                    saved = load_config(here)
-                    saved["runner_id"] = new_id
-                    (here / "config.json").write_text(json.dumps(saved, indent=2), encoding="utf-8")
-                except Exception:
-                    pass
-                store.heartbeat("")
-        print(f"PC ID ng computer na ito: {store.runner_id}")
-        print("ERP: " + store.check_online())
-        store.session_start()  # hindi kusang ie-encode ang mga naiwang naka-approve: Approve ulit sa Encoders Hub
-        # NBI (NPC + NBI): tumatakbo sa loob ng program na ito, gamit ang parehong PC ID ng PNP.
-        # Pagka-DONE ng PNP, kukunin agad ang NBI at bubuksan ang Google Chrome.
-        if cfg.get("run_nbi", True):
-            try:
-                import nbi_encoder
-                nbi_encoder.start_in_background(store.runner_id, cfg, here, machine_id=store.machine_id)
-                print(f"NBI: handa na (PC {store.runner_id}); bubukas ang Google Chrome kapag may Encode na NPC + NBI.")
-            except Exception as e:
-                print(f"[!] Hindi masimulan ang NBI: {e}")
-        # PrimeOne (TPL): kasama na sa run.bat sa BAWAT PC (desisyon ni Ian 2026-12-19). Walang browser
-        # hangga't walang Encode sa ERP mula sa PC na ito; "primeone_off": true sa config.json para patayin.
-        if not cfg.get("primeone_off"):
-            try:
-                import primeone_encoder
-                if primeone_encoder.start_in_background(store.runner_id, cfg, here):
-                    print(f"PrimeOne (TPL): handa na (PC {store.runner_id}); bubukas ang Chrome kapag may Encode sa TPL.")
-            except Exception as e:
-                print(f"[!] Hindi masimulan ang PrimeOne (TPL): {e}")
+                    import nbi_encoder
+                    nbi_encoder.start_in_background(store.runner_id, cfg, here, machine_id=store.machine_id)
+                    print(f"NBI: handa na (PC {store.runner_id}); bubukas ang Google Chrome kapag may Encode na NPC + NBI.")
+                except Exception as e:
+                    print(f"[!] Hindi masimulan ang NBI: {e}")
+            # PrimeOne (TPL): kasama na sa run.bat sa BAWAT PC (desisyon ni Ian 2026-12-19). Walang browser
+            # hangga't walang Encode sa ERP mula sa PC na ito; "primeone_off": true sa config.json para patayin.
+            if not cfg.get("primeone_off"):
+                try:
+                    import primeone_encoder
+                    if primeone_encoder.start_in_background(store.runner_id, cfg, here):
+                        print(f"PrimeOne (TPL): handa na (PC {store.runner_id}); bubukas ang Chrome kapag may Encode sa TPL.")
+                except Exception as e:
+                    print(f"[!] Hindi masimulan ang PrimeOne (TPL): {e}")
+
         log_dir = here / "logs"
         print(f"Source: ERP ({cfg['erp_url']}) {('branch ' + store.branch) if store.branch else 'lahat ng branch'}")
     else:
@@ -3962,45 +3997,57 @@ def main():
     def fetch_queue():
         return [r for r in store.records() if r.status in RESUMABLE]
 
-    try:
-        queue = fetch_queue()
-    except Exception as e:
-        print("Hindi makuha ang listahan:", e)
-        ask_retry(f"Hindi makuha ang listahan: {e}")
-        return
-    if erp_from_window and queue:
-        # Huwag hawakan ang applicant habang hinihintay ang login sa ERP window: kukunin ulit pagkatapos
-        for rec in queue:
-            store.release(rec)
-        queue = []
     hb_name = lambda: getattr(store, "erp_user", "") or ("" if erp_from_window else name)
-    if hasattr(store, "heartbeat"):
-        store.heartbeat(hb_name())
-        # "Online" bawat 30s kahit abala sa isang applicant, para hindi magmukhang offline ang PC na ito sa ERP
-        import threading
 
-        def _keep_alive():
-            while True:
-                time.sleep(30)
-                try:
-                    store.heartbeat(hb_name(), busy=True)
-                except Exception:
-                    pass
-        threading.Thread(target=_keep_alive, daemon=True, name="erp-heartbeat").start()
-        # Umagang pagsusuri ng mga website (NBI, PNP, PrimeOne, webmail): iuulat sa ERP kapag may nagbago
+    def start_erp_side():
+        """Mga tanong sa ERP bago makapag-encode (PC ID, online, naiwang applicant, unang claim), at ang NBI, PrimeOne,
+        heartbeat at site-watch. Kapag may ERP window, sa likod ito tumatakbo para hindi nito mapatagal ang window."""
+        if use_erp:
+            connect_erp()
+        queue = fetch_queue()
+        if erp_from_window and queue:
+            # Huwag hawakan ang applicant habang hinihintay ang login sa ERP window: kukunin ulit pagkatapos
+            for rec in queue:
+                store.release(rec)
+            queue = []
+        if hasattr(store, "heartbeat"):
+            store.heartbeat(hb_name())
+            # "Online" bawat 30s kahit abala sa isang applicant, para hindi magmukhang offline ang PC na ito sa ERP
+            import threading
+
+            def _keep_alive():
+                while True:
+                    time.sleep(30)
+                    try:
+                        store.heartbeat(hb_name(), busy=True)
+                    except Exception:
+                        pass
+            threading.Thread(target=_keep_alive, daemon=True, name="erp-heartbeat").start()
+            # Umagang pagsusuri ng mga website (NBI, PNP, PrimeOne, webmail): iuulat sa ERP kapag may nagbago
+            try:
+                import site_watch
+                _erp = str(cfg["erp_url"]).rstrip("/")
+                site_watch.start_daily(
+                    here, lambda: store.runner_id,
+                    lambda rep: http_json("POST", f"{_erp}/api/pnp-runner/site-check", cfg["runner_token"], rep),
+                    log=lambda m: print(f"[site-watch] {m}"),
+                    enabled=bool(cfg.get("site_watch", True)))
+            except Exception as e:
+                print(f"[site-watch] hindi nasimulan: {str(e)[:100]}")
+        return queue
+
+    queue: list = []
+    erp_side = Background(start_erp_side) if erp_from_window else None
+    if erp_side is None:
         try:
-            import site_watch
-            _erp = str(cfg["erp_url"]).rstrip("/")
-            site_watch.start_daily(
-                here, lambda: store.runner_id,
-                lambda rep: http_json("POST", f"{_erp}/api/pnp-runner/site-check", cfg["runner_token"], rep),
-                log=lambda m: print(f"[site-watch] {m}"),
-                enabled=bool(cfg.get("site_watch", True)))
+            queue = start_erp_side()
         except Exception as e:
-            print(f"[site-watch] hindi nasimulan: {str(e)[:100]}")
+            print("Hindi makuha ang listahan:", e)
+            ask_retry(f"Hindi makuha ang listahan: {e}")
+            return
     if not erp_from_window:
         print(f"{len(queue)} applicant ang ipoproseso{' (isa-isa, naka-lock)' if getattr(store, 'claim_supported', False) else ''}.")
-    if not queue and not watch:
+    if not erp_from_window and not queue and not watch:
         ask_retry("Walang applicant na naghihintay (Pending / Account Created / Profile Saved).")
         return
 
@@ -4040,6 +4087,18 @@ def main():
         erp_ctx = None
         if LAYOUT["side_by_side"] and cfg.get("open_erp_window", True) and cfg.get("erp_url"):
             erp_ctx = open_erp_window(pw, here, cfg["erp_url"])
+        if erp_side is not None:
+            try:
+                erp_side.wait(STOP_EVENT)
+            except Exception as e:
+                print("Hindi makuha ang listahan:", e)
+                ask_retry(f"Hindi makuha ang listahan: {e}")
+                return
+            if STOP_EVENT.is_set():  # binuksan ulit ang Smart Encoder: ang bago na ang tatakbo
+                return
+            if not watch:
+                ask_retry("Walang applicant na naghihintay (Pending / Account Created / Profile Saved).")
+                return
         if erp_ctx is not None and getattr(store, "runner_id", ""):
             set_erp_this_pc(erp_ctx, store.runner_id)
         if erp_from_window:
@@ -4068,6 +4127,8 @@ def main():
                 if not erp_login_email(erp_ctx):
                     print("Mag-login sa ERP (window sa kaliwa o sa karaniwang Chrome). Ang naka-login doon ang gagamitin dito.")
                 while not store.erp_user:
+                    if STOP_EVENT.is_set():  # binuksan ulit habang naghihintay ng login: magsara agad
+                        return
                     store.erp_user = _erp_user_hook()
                     if not store.erp_user:
                         try:
